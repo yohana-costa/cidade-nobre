@@ -25,7 +25,7 @@ export interface VoucherV { id: string; clientId: string; title: string; value: 
 
 export const reais = (c: number) => Math.round(c) / 100;
 
-export const fmtPhone = (s: string) => {
+export const fmtPhone = (s: string | null | undefined) => {
   const d = String(s || '').replace(/\D/g, '').slice(0, 11);
   if (d.length <= 2) return d;
   if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;

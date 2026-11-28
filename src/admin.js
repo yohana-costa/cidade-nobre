@@ -182,7 +182,7 @@ function vApptModal(id) {
         <div class="full"><small>Serviços</small><b>${a.items.map(i => `${esc(i.name)} <span class="note">(${i.dur} min)</span>`).join('<br>')}</b></div>
         <div><small>Profissional</small><b>${esc(X.proName)}</b></div>
         <div><small>Valor</small><b class="tnum">${money(a.price)}${a.discount ? ` <span class="note">−${money(a.discount)}</span>` : ''}</b></div>
-        <div><small>Telefone</small><b>${esc(fmtPhone(c.phone))}</b></div>
+        <div><small>Telefone</small><b>${c.phone ? esc(fmtPhone(c.phone)) : 'Sem telefone'}</b></div>
         <div><small>Origem</small><b>${a.source === 'site' ? 'Site' : 'Balcão / WhatsApp'}</b></div>
         ${a.payment ? `<div class="full"><small>Pagamento online (Mercado Pago)</small><b>${payPill(a)} <span class="tnum">${money(a.payment.amount)}</span>${a.payment.paidAt ? ` <span class="note">em ${fStamp(a.payment.paidAt)}</span>` : a.payment.status === 'pendente' ? ` <span class="note">até as ${payUntil(a)}</span>` : ''}</b></div>` : ''}
         <div class="full"><small>Registrado em</small><b>${fStamp(a.createdAt)}</b></div>
@@ -203,12 +203,12 @@ function vNewAppt(L) {
   const e = L.err;
   const date = v.date || UI.agDate || todayStr();
   return sheet('Novo atendimento', 'Registrar cliente de balcão ou WhatsApp na agenda', `<form class="form" id="na-form" style="margin-top:0" novalidate>
-    <div class="fld-row"><div class="fld"><label for="na-name">Nome do cliente</label><input id="na-name" value="${esc(v.name || '')}" autocomplete="off"></div><div class="fld"><label for="na-phone">Telefone</label><input id="na-phone" type="tel" inputmode="numeric" value="${esc(v.phone || '')}" placeholder="(00) 00000-0000"></div></div>
+    <div class="fld-row"><div class="fld"><label for="na-name">Nome do cliente</label><input id="na-name" value="${esc(v.name || '')}" autocomplete="off"></div><div class="fld"><label for="na-phone">Telefone<em>opcional</em></label><input id="na-phone" type="tel" inputmode="numeric" value="${esc(v.phone || '')}" placeholder="(00) 00000-0000"></div></div>
     <div class="fld"><label>Serviços</label><div class="pchips">${DB.services.map(s => `<label class="pchip ${v.svc && v.svc.includes(s.id) ? 'on' : ''}"><input type="checkbox" name="na-svc" value="${s.id}" ${v.svc && v.svc.includes(s.id) ? 'checked' : ''} style="accent-color:var(--gold)">${esc(s.name)}</label>`).join('')}</div></div>
     <div class="fld-row"><div class="fld"><label for="na-pro">Profissional</label><select id="na-pro">${DB.pros.map(p => `<option value="${p.id}" ${v.pro === p.id || (!v.pro && UI.agPro === p.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div><div class="fld"><label for="na-date">Data</label><input id="na-date" type="date" value="${date}"></div></div>
     <div class="fld-row"><div class="fld"><label for="na-time">Horário</label><input id="na-time" type="time" step="300" min="${tstr(OPEN)}" max="${tstr(CLOSE)}" value="${esc(v.time || '')}"></div><div class="fld"><label for="na-note">Observação<em>opcional</em></label><input id="na-note" value="${esc(v.note || '')}" maxlength="300"></div></div>
     ${e ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(e)}</div></div>` : ''}
-  </form><div class="callout gold">${ic('info')}<span>O telefone identifica o cliente: se já existir cadastro, o atendimento entra no histórico dele.</span></div>`,
+  </form><div class="callout gold">${ic('info')}<span>O telefone é opcional. Com telefone, se o cliente já tiver cadastro, o atendimento entra no histórico dele. Sem telefone, o atendimento é registrado num cadastro novo.</span></div>`,
   `<button class="btn btn-ghost" data-act="close">Cancelar</button><button class="btn btn-gold" data-act="new-appt-save">Registrar</button>`);
 }
 
@@ -232,7 +232,7 @@ function vClientsList() {
   if (!rows.length) return `<div class="empty">Nenhum cliente encontrado${UI.clientQ ? ` para “${esc(UI.clientQ)}”` : ' neste filtro'}.</div>`;
   const shown = rows.slice(0, 80);
   return `<div class="desk-only"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cliente</th><th>Último atendimento</th><th class="r">Atendimentos</th><th class="r">Total gasto</th><th class="r">Pontos</th><th>Próximo agendamento</th></tr></thead><tbody>
-    ${shown.map(({ c, s }) => `<tr class="click" data-act="client" data-id="${c.id}" tabindex="0"><td><span class="nm">${esc(c.name)}</span><span class="sm">${esc(c.phone)}</span></td><td>${s.last ? `${fDM(s.last.date)} <span class="sm">${fRel(s.last.date)}</span>` : '<span class="sm">-</span>'}</td><td class="r">${s.visits}</td><td class="r">${money0(s.spent)}</td><td class="r gold">${s.points}</td><td>${s.next ? `${fDM(s.next.date)} · ${s.next.time} <span class="sm">${STATUS[s.next.status]}</span>` : '<span class="sm">-</span>'}</td></tr>`).join('')}
+    ${shown.map(({ c, s }) => `<tr class="click" data-act="client" data-id="${c.id}" tabindex="0"><td><span class="nm">${esc(c.name)}</span><span class="sm">${c.phone ? esc(c.phone) : 'Sem telefone'}</span></td><td>${s.last ? `${fDM(s.last.date)} <span class="sm">${fRel(s.last.date)}</span>` : '<span class="sm">-</span>'}</td><td class="r">${s.visits}</td><td class="r">${money0(s.spent)}</td><td class="r gold">${s.points}</td><td>${s.next ? `${fDM(s.next.date)} · ${s.next.time} <span class="sm">${STATUS[s.next.status]}</span>` : '<span class="sm">-</span>'}</td></tr>`).join('')}
   </tbody></table></div></div>
   <div class="mobile-only"><div class="ccards">${shown.map(({ c, s }) => `<button class="ccard" data-act="client" data-id="${c.id}"><span class="ini">${initials(c.name)}</span><span style="min-width:0"><span class="nm" style="display:block">${esc(c.name)}</span><span class="ds" style="display:block">${s.visits} atend. · ${s.last ? 'último ' + fDM(s.last.date) : 'sem atendimento'}${s.next ? ' · próximo ' + fDM(s.next.date) : ''}</span></span><span class="pt">${s.points}<small>pts</small></span></button>`).join('')}</div></div>
   ${rows.length > shown.length ? `<p class="note" style="margin-top:10px">Mostrando ${shown.length} de ${rows.length}. Refine a busca para ver outros clientes.</p>` : ''}`;
@@ -262,7 +262,7 @@ function vClientModal(id, L) {
   const draftK = s.next ? 'next' : s.sinceLast > LAPSE_DAYS ? 'lapsed' : cb.balance >= Math.round(DB.benefit.cost * 0.72) ? 'near' : 'recurring';
   const code = L && L.code;
   return `<div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mh">
-    <div class="modal-h"><div style="display:flex;gap:12px;align-items:center"><span class="ini" style="width:46px;height:46px;font-size:17px">${initials(c.name)}</span><div><h3 id="mh">${esc(c.name)}</h3><p>${esc(c.phone)}${c.email ? ' · ' + esc(c.email) : ''} · cliente desde ${fDM(c.createdAt)}/${parseD(c.createdAt).getFullYear()} · ${c.hasAccount ? 'com conta no site' : 'sem conta no site'}</p></div></div><button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+    <div class="modal-h"><div style="display:flex;gap:12px;align-items:center"><span class="ini" style="width:46px;height:46px;font-size:17px">${initials(c.name)}</span><div><h3 id="mh">${esc(c.name)}</h3><p>${c.phone ? esc(c.phone) : 'Sem telefone'}${c.email ? ' · ' + esc(c.email) : ''} · cliente desde ${fDM(c.createdAt)}/${parseD(c.createdAt).getFullYear()} · ${c.hasAccount ? 'com conta no site' : 'sem conta no site'}</p></div></div><button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
     <div class="modal-b">
       <div class="cd-kpis"><div><small>Atendimentos</small><b>${s.visits}</b></div><div><small>Total gasto</small><b>${money0(s.spent)}</b></div><div><small>Ticket médio</small><b>${s.visits ? money0(s.spent / s.visits) : '-'}</b></div><div><small>Pontos</small><b style="color:var(--gold-hi)">${cb.balance}</b></div></div>
       ${code ? `<div class="callout ok">${ic('check')}<span>Código de primeiro acesso: <b style="font-size:17px;letter-spacing:.12em">${esc(code.code)}</b>. Válido por 48 horas. O cliente entra no site em Perfil, opção "Tenho um código", com o telefone ${esc(c.phone)}.${code.hasAccount ? ' Usar o código troca a senha atual dele.' : ''}</span></div>` : ''}
@@ -596,7 +596,7 @@ function vDraftMsg(cid, k) {
     referral: `Olá, ${fn}! Que bom ter você por indicação de um cliente da Cidade Nobre. Seu primeiro horário pode ser marcado pelo nosso agendamento.`,
   };
   const txt = T[k] || T.recurring;
-  const wa = `https://wa.me/55${onlyDigits(c.phone)}?text=${encodeURIComponent(txt)}`;
+  const wa = onlyDigits(c.phone) ? `https://wa.me/55${onlyDigits(c.phone)}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mh"><div class="modal-h"><div><h3 id="mh">Rascunho para ${esc(fn)}</h3><p>${esc(c.phone)} · sugestão de mensagem</p></div><button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
   <div class="modal-b"><div class="draft" id="draft-txt">${esc(txt)}</div><div class="callout gold">${ic('info')}<span>Nada é enviado automaticamente. Copie o texto ou abra a conversa no WhatsApp e revise antes de enviar.</span></div></div>
   <div class="modal-f"><button class="btn btn-ghost" data-act="close">Fechar</button><button class="btn btn-line" data-act="copy-draft">${ic('copy')} Copiar texto</button><a class="btn btn-gold" href="${wa}" target="_blank" rel="noopener">${ic('wa')} Abrir no WhatsApp</a></div></div>`;

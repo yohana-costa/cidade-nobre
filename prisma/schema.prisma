@@ -108,7 +108,7 @@ model Profissional {
 model Cliente {
   id                 String            @id @default(uuid())
   nome               String
-  telefone           String            @unique // so digitos, com DDD
+  telefone           String?           @unique // so digitos, com DDD; vazio = cadastrado pela equipe sem telefone
   email              String?
   codigo             String            @unique // codigo do link de indicacao
   senha              String? // conta do cliente (telefone + senha); nulo = sem conta

@@ -312,7 +312,8 @@ export async function cancelarDoCliente(id: string, clienteId: string) {
 export const agendamentoEquipeSchema = z.object({
   clientId: z.string().optional().nullable(),
   name: nomeSchema.optional(),
-  phone: telefoneSchema.optional(),
+  // agendamento manual: telefone opcional (campo vazio = cliente sem telefone)
+  phone: z.preprocess((v) => (typeof v === 'string' && !v.replace(/\D/g, '') ? undefined : v), telefoneSchema.optional()),
   email: emailSchema,
   serviceIds: idsSchema,
   proId: z.string().min(1),
@@ -331,11 +332,12 @@ export async function agendarEquipe(body: unknown) {
       const c = await tx.cliente.findUnique({ where: { id: clienteId } });
       if (!c) throw falha(404, 'Cliente não encontrado.');
     } else {
-      if (!d.name || !d.phone) throw falha(400, 'Informe nome e telefone do cliente.');
-      const c = await tx.cliente.findUnique({ where: { telefone: d.phone } });
+      if (!d.name) throw falha(400, 'Informe o nome do cliente.');
+      // com telefone, reaproveita o cadastro existente; sem telefone, cria um cadastro novo
+      const c = d.phone ? await tx.cliente.findUnique({ where: { telefone: d.phone } }) : null;
       clienteId = c
         ? c.id
-        : (await tx.cliente.create({ data: { nome: d.name, telefone: d.phone, email: d.email || null, codigo: await gerarCodigoCliente(tx) } })).id;
+        : (await tx.cliente.create({ data: { nome: d.name, telefone: d.phone || null, email: d.email || null, codigo: await gerarCodigoCliente(tx) } })).id;
     }
     const a = await tx.agendamento.create({
       data: {

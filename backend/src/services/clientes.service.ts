@@ -54,6 +54,8 @@ export async function primeiroAcesso(body: unknown) {
 export async function gerarCodigoAcesso(clienteId: string) {
   const c = await prisma.cliente.findUnique({ where: { id: clienteId } });
   if (!c) throw falha(404, 'Cliente não encontrado.');
+  // o cliente entra no site pelo telefone: sem telefone o código não serve
+  if (!c.telefone) throw falha(409, 'Este cliente está sem telefone. Cadastre o telefone dele antes de gerar o código.');
   const codigo = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const expira = new Date(Date.now() + 48 * 3600 * 1000);
   await prisma.cliente.update({ where: { id: c.id }, data: { codigoAcesso: await bcrypt.hash(codigo, 10), codigoAcessoExpira: expira } });
