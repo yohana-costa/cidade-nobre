@@ -16,10 +16,10 @@ import * as bar from './pedidos-bar.service';
  * - Sem pagamento dentro do prazo, o horario e cancelado e volta a ficar livre.
  */
 
-export async function agendarComPagamento(body: unknown, clienteLogadoId: string | null) {
+export async function agendarComPagamento(body: unknown, clienteLogadoId: string | null, origem: 'site' | 'ia' = 'site') {
   const token = await mp.tokenSeCobrarOnline();
   const expiraEm = new Date(Date.now() + config.mercadoPago.prazoPagamentoMin * 60 * 1000);
-  const r = await agenda.agendarPublico(body, clienteLogadoId, token ? { expiraEm } : null);
+  const r = await agenda.agendarPublico(body, clienteLogadoId, token ? { expiraEm } : null, origem);
   if (!token || !r.cobrar) return r;
   try {
     const nomes = r.appt.items.map((i) => i.name).join(' + ');

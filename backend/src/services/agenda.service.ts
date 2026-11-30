@@ -125,6 +125,25 @@ export async function conferirHorario(q: { serviceIds?: string; proId?: string; 
   return { ok: !!proId, proId, end: hhmm(s + dur), dur, reason: motivo, next };
 }
 
+// Atendente de IA: horarios da grade livres num dia (ate 60 dias), com o motivo quando nao ha.
+// ignorarId: o proprio agendamento que o cliente quer remarcar.
+export async function horariosDoDia(serviceIds: string[], proSel: string, date: string, ignorarId: string | null = null) {
+  const ids = idsSchema.parse(serviceIds);
+  if (!DATA_RE.test(date)) throw falha(400, 'Data inválida.');
+  const ctx = await montarCtx(prisma, date, date);
+  for (const i of ids) if (!ctx.svc.has(i)) throw falha(400, 'Serviço indisponível.');
+  if (proSel !== 'any' && !ctx.pros.some((p) => p.id === proSel)) throw falha(400, 'Profissional indisponível.');
+  const dur = Math.max(sumDur(ctx, ids), 15);
+  if (date < ctx.T) return { date, closed: false, past: true, dur, slots: [] as { time: string; proId: string }[] };
+  if (date > addDays(ctx.T, 60)) return { date, closed: false, tooFar: true, dur, slots: [] as { time: string; proId: string }[] };
+  if (!isOpenDay(ctx.cfg, date)) return { date, closed: true, dur, slots: [] as { time: string; proId: string }[] };
+  const folga = proSel !== 'any' && !!ctx.pros.find((x) => x.id === proSel)?.off.includes(dow(date));
+  const slots = ctx.cfg.slotTimes
+    .map((t) => ({ time: t, proId: slotFree(ctx, date, t, proSel, ids, ignorarId) }))
+    .filter((x): x is { time: string; proId: string } => !!x.proId);
+  return { date, closed: false, proOff: folga, dur, slots };
+}
+
 /* ============ gravar agendamento ============ */
 // Trava por dia: dois pedidos para o mesmo dia entram em fila dentro da transacao,
 // entao o segundo ja enxerga o primeiro e nao ha dupla reserva para o mesmo profissional.
@@ -217,7 +236,8 @@ async function aplicarIndicacao(tx: Tx, clienteId: string, codigo?: string | nul
  * - Telefone ja cadastrado sem login: agenda no cadastro existente sem mexer nos dados dele.
  */
 // cobranca: com pagamento online ligado, o horario fica reservado ate expiraEm aguardando o pagamento.
-export async function agendarPublico(body: unknown, clienteLogadoId: string | null, cobranca: { expiraEm: Date } | null = null) {
+// origem: 'site' ou 'ia' (atendente de IA no WhatsApp, mesmas regras do site)
+export async function agendarPublico(body: unknown, clienteLogadoId: string | null, cobranca: { expiraEm: Date } | null = null, origem: 'site' | 'ia' = 'site') {
   const d = agendamentoPublicoSchema.parse(body);
   const senhaHash = d.password ? await bcrypt.hash(d.password, 10) : null;
   return prisma.$transaction(async (tx) => {
@@ -243,7 +263,7 @@ export async function agendarPublico(body: unknown, clienteLogadoId: string | nu
     const a = await tx.agendamento.create({
       data: {
         clienteId: cliente.id, profissionalId: v.pro, profissionalEscolhidoId: d.proId === 'any' ? null : d.proId,
-        data: d.date, hora: d.time, duracaoMin: v.dur, precoCentavos: v.preco, status: 'agendado', origem: 'site',
+        data: d.date, hora: d.time, duracaoMin: v.dur, precoCentavos: v.preco, status: 'agendado', origem,
         ...(cobrar ? { pagamentoStatus: 'pendente', pagamentoValorCentavos: v.preco, pagamentoExpiraEm: cobranca!.expiraEm } : {}),
         itens: { create: v.itens },
       },

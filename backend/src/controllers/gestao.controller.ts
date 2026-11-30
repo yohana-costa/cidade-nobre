@@ -77,3 +77,15 @@ export const pedidosBar = h(() => bar.listaGestao());
 // pedido lançado pela equipe no painel (igual ao agendamento manual)
 export const novoPedidoBar = h((req) => bar.criarPedido(req.body, req.ip || 'equipe', null, true), 201);
 export const statusPedidoBar = h((req) => bar.mudarStatus(req.params.id, req.body));
+
+// Atendente de IA (configuracao: so administrador; teste e conversas: equipe)
+import * as atendente from '../services/atendente-ia.service';
+export const atendenteObter = h(() => atendente.obter());
+export const atendenteSalvar = h((req) => atendente.salvar(req.body));
+export const atendenteTestar = h((req) => atendente.testar(req.body));
+export const atendenteConversaTeste = h((req) => atendente.conversaTeste(String(req.params.telefone || '')));
+export const atendenteRecomecar = h((req) => atendente.recomecarTeste(String(req.params.telefone || '')));
+export const atendenteConversas = h((req) => atendente.listarConversas(String(req.query.canal || 'whatsapp')));
+export const atendenteConversa = h((req) => atendente.verConversa(req.params.id));
+export const atendenteAssumir = h((req) => atendente.assumir(req.params.id));
+export const atendenteDevolver = h((req) => atendente.devolver(req.params.id));

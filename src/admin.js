@@ -8,9 +8,10 @@ const ANAV = [
   { id: 'cardapio', label: 'Cardápio', icon: 'glass' },
   { id: 'fidelidade', label: 'Fidelidade', icon: 'crown' },
   { id: 'oportunidades', label: 'Oportunidades', icon: 'target' },
+  { id: 'atendente', label: 'Atendente IA', icon: 'msg' },
   { id: 'config', label: 'Configurações', icon: 'edit' },
 ];
-const ATITLE = { dash: ['Visão geral', 'Indicadores calculados a partir da agenda'], agenda: ['Agenda', 'Atendimentos por dia e profissional'], clientes: ['Clientes', 'Histórico, frequência e pontos de cada cliente'], servicos: ['Serviços e equipe', 'Catálogo, durações, preços e quem realiza cada serviço'], estoque: ['Estoque', 'Produtos à venda, entradas, vendas e reposição'], cardapio: ['Cardápio', 'Pedidos de bebida do site e os itens do cardápio'], fidelidade: ['Clube Cidade Nobre', 'Saldos, movimentações, benefícios e indicações'], oportunidades: ['Oportunidades de retorno', 'Clientes que pedem uma ação de relacionamento'], config: ['Configurações', 'Regras do clube, funcionamento, agenda e equipe de acesso'] };
+const ATITLE = { dash: ['Visão geral', 'Indicadores calculados a partir da agenda'], agenda: ['Agenda', 'Atendimentos por dia e profissional'], clientes: ['Clientes', 'Histórico, frequência e pontos de cada cliente'], servicos: ['Serviços e equipe', 'Catálogo, durações, preços e quem realiza cada serviço'], estoque: ['Estoque', 'Produtos à venda, entradas, vendas e reposição'], cardapio: ['Cardápio', 'Pedidos de bebida do site e os itens do cardápio'], fidelidade: ['Clube Cidade Nobre', 'Saldos, movimentações, benefícios e indicações'], oportunidades: ['Oportunidades de retorno', 'Clientes que pedem uma ação de relacionamento'], atendente: ['Atendente IA', 'Atendimento automático no WhatsApp com a agenda de verdade'], config: ['Configurações', 'Regras do clube, funcionamento, agenda e equipe de acesso'] };
 const PERFIS = { ADMIN: 'Administrador', GERENTE: 'Gerente', OPERADOR: 'Operador' };
 const canManage = () => STAFF && ['ADMIN', 'GERENTE'].includes(STAFF.perfil);
 const isAdmin = () => STAFF && STAFF.perfil === 'ADMIN';
@@ -93,7 +94,7 @@ function vDash() {
     </section>
     <section class="panel">
       <div class="panel-h"><h2>Próximos agendamentos</h2><button class="link" data-act="anav" data-id="agenda">Abrir agenda</button></div>
-      <div class="panel-b"><div class="list">${P.upcoming.length ? P.upcoming.map(a => `<button class="lrow" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.date === T ? 'hoje' : fDM(a.date)}</small></span><span style="min-width:0"><span class="nm" style="display:block">${esc(a.clientName)}${a.source === 'site' ? ' <span class="tag tag-gold">Site</span>' : ''}</span><span class="ds" style="display:block">${esc(apptLabel(a))} · ${esc(proName(a.proId))}</span></span>${statusPill(a.status)}</button>`).join('') : '<div class="empty">Nenhum agendamento futuro.</div>'}</div></div>
+      <div class="panel-b"><div class="list">${P.upcoming.length ? P.upcoming.map(a => `<button class="lrow" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.date === T ? 'hoje' : fDM(a.date)}</small></span><span style="min-width:0"><span class="nm" style="display:block">${esc(a.clientName)}${a.source === 'site' ? ' <span class="tag tag-gold">Site</span>' : a.source === 'ia' ? ' <span class="tag tag-gold">IA</span>' : ''}</span><span class="ds" style="display:block">${esc(apptLabel(a))} · ${esc(proName(a.proId))}</span></span>${statusPill(a.status)}</button>`).join('') : '<div class="empty">Nenhum agendamento futuro.</div>'}</div></div>
     </section>
   </div>
   <div class="grid-2 even">
@@ -137,7 +138,7 @@ function vAgenda() {
   const HH = 64;
   const hours = []; for (let h = Math.floor(OPEN / 60); h <= Math.ceil(CLOSE / 60); h++) hours.push(h);
   const H = (CLOSE - OPEN) / 60 * HH;
-  const block = a => { const top = (tmin(a.time) - OPEN) / 60 * HH; const h = Math.max(26, a.dur / 60 * HH - 3); return `<button class="blk st-${a.status} ${UI.hl === a.id ? 'hl' : ''}" style="top:${top + 1}px;height:${h}px" data-act="appt" data-id="${a.id}" title="${esc(a.clientName)} · ${a.time}"><b>${a.time} · ${esc(a.clientName)}</b>${h > 40 ? `<span>${esc(apptLabel(a))}</span>` : ''}${h > 58 ? `<span>${a.payment && PAY[a.payment.status] ? PAY[a.payment.status][0] : STATUS[a.status]}${a.source === 'site' ? ' · site' : ''}</span>` : ''}</button>`; };
+  const block = a => { const top = (tmin(a.time) - OPEN) / 60 * HH; const h = Math.max(26, a.dur / 60 * HH - 3); return `<button class="blk st-${a.status} ${UI.hl === a.id ? 'hl' : ''}" style="top:${top + 1}px;height:${h}px" data-act="appt" data-id="${a.id}" title="${esc(a.clientName)} · ${a.time}"><b>${a.time} · ${esc(a.clientName)}</b>${h > 40 ? `<span>${esc(apptLabel(a))}</span>` : ''}${h > 58 ? `<span>${a.payment && PAY[a.payment.status] ? PAY[a.payment.status][0] : STATUS[a.status]}${a.source === 'site' ? ' · site' : a.source === 'ia' ? ' · IA' : ''}</span>` : ''}</button>`; };
   const nowTop = D === T && nowMin() > OPEN && nowMin() < CLOSE ? (nowMin() - OPEN) / 60 * HH : null;
   // atendimento de profissional que saiu da equipe continua aparecendo na lista do celular
   return `${toolbar}
@@ -150,7 +151,7 @@ function vAgenda() {
       ${pros.map(p => `<div class="tl-col" style="height:${H}px">${list.filter(a => a.proId === p.id).map(block).join('')}${nowTop !== null ? `<div class="nowline" style="top:${nowTop}px"></div>` : ''}</div>`).join('')}
     </div></div>
   </div>
-  <div class="mobile-only"><div class="ag-list">${list.length ? list.map(a => `<button class="ag-card ${UI.hl === a.id ? 'hl' : ''}" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.dur} min</small></span><span><span class="top"><span class="nm">${esc(a.clientName)}</span>${statusPill(a.status)}</span><span class="ds" style="display:block">${esc(apptLabel(a))}</span><span class="pr" style="display:block">${esc(proName(a.proId))}${a.source === 'site' ? ' · agendado pelo site' : ''}</span>${a.payment ? `<span style="display:block;margin-top:4px">${payPill(a)}</span>` : ''}</span></button>`).join('') : `<div class="empty">${G.open ? 'Nenhum atendimento neste dia.' : 'Barbearia fechada neste dia.'}</div>`}</div></div>`;
+  <div class="mobile-only"><div class="ag-list">${list.length ? list.map(a => `<button class="ag-card ${UI.hl === a.id ? 'hl' : ''}" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.dur} min</small></span><span><span class="top"><span class="nm">${esc(a.clientName)}</span>${statusPill(a.status)}</span><span class="ds" style="display:block">${esc(apptLabel(a))}</span><span class="pr" style="display:block">${esc(proName(a.proId))}${a.source === 'site' ? ' · agendado pelo site' : a.source === 'ia' ? ' · agendado pela IA' : ''}</span>${a.payment ? `<span style="display:block;margin-top:4px">${payPill(a)}</span>` : ''}</span></button>`).join('') : `<div class="empty">${G.open ? 'Nenhum atendimento neste dia.' : 'Barbearia fechada neste dia.'}</div>`}</div></div>`;
 }
 
 /* appointment detail modal */
@@ -183,7 +184,7 @@ function vApptModal(id) {
         <div><small>Profissional</small><b>${esc(X.proName)}</b></div>
         <div><small>Valor</small><b class="tnum">${money(a.price)}${a.discount ? ` <span class="note">−${money(a.discount)}</span>` : ''}</b></div>
         <div><small>Telefone</small><b>${c.phone ? esc(fmtPhone(c.phone)) : 'Sem telefone'}</b></div>
-        <div><small>Origem</small><b>${a.source === 'site' ? 'Site' : 'Balcão / WhatsApp'}</b></div>
+        <div><small>Origem</small><b>${a.source === 'site' ? 'Site' : a.source === 'ia' ? 'Atendente IA (WhatsApp)' : 'Balcão / WhatsApp'}</b></div>
         ${a.payment ? `<div class="full"><small>Pagamento online (Mercado Pago)</small><b>${payPill(a)} <span class="tnum">${money(a.payment.amount)}</span>${a.payment.paidAt ? ` <span class="note">em ${fStamp(a.payment.paidAt)}</span>` : a.payment.status === 'pendente' ? ` <span class="note">até as ${payUntil(a)}</span>` : ''}</b></div>` : ''}
         <div class="full"><small>Registrado em</small><b>${fStamp(a.createdAt)}</b></div>
         ${a.note ? `<div class="full"><small>Observação</small><b>${esc(a.note)}</b></div>` : ''}
@@ -684,7 +685,7 @@ function vAdmin() {
   if (!STAFF) return vStaffLogin();
   if (!ATITLE[UI.admin]) UI.admin = 'dash';
   const [t, sub] = ATITLE[UI.admin];
-  const map = { dash: vDash, agenda: vAgenda, clientes: vClientes, servicos: vServAdmin, estoque: vEstoque, cardapio: vCardAdmin, fidelidade: vFidelidade, oportunidades: vOpp, config: vConfig };
+  const map = { dash: vDash, agenda: vAgenda, clientes: vClientes, servicos: vServAdmin, estoque: vEstoque, cardapio: vCardAdmin, fidelidade: vFidelidade, oportunidades: vOpp, atendente: vAtendente, config: vConfig };
   return `<div class="ad">
     <aside class="ad-side">
       <div class="ad-logo">${lockup(42)}<small>Gestão da barbearia</small></div>
@@ -708,4 +709,84 @@ function vAdminMenu() {
     ${adminNav()}
     <div class="foot"><a class="btn btn-line" href="/" data-act="to-site">${ic('swap')} Ver o site</a><button class="btn btn-ghost" data-act="logout-staff">Sair</button><div class="demo-chip">${esc(STAFF.nome)} · ${PERFIS[STAFF.perfil] || STAFF.perfil}</div></div>
   </div>`;
+}
+
+/* ---------- Atendente IA (motor do SMG Agendamentos) ---------- */
+const IA_TOOL = { listar_servicos: 'Serviços', listar_barbeiros: 'Barbeiros', consultar_horarios: 'Horários', criar_agendamento: 'Agendou', meus_agendamentos: 'Agendamentos do cliente', remarcar_agendamento: 'Remarcou', cancelar_agendamento: 'Cancelou', pontos_do_clube: 'Pontos do Clube', listar_produtos: 'Produtos', registrar_nome_cliente: 'Nome do cliente', chamar_equipe: 'Chamou a equipe' };
+let IA_CHAT = null, IA_SENDING = false, IA_PENDING = '';
+function iaBubbles(msgs) {
+  return msgs.map(m => {
+    const who = m.autor === 'CLIENTE' ? 'me' : m.autor === 'HUMANO' ? 'team' : m.autor === 'SISTEMA' ? 'sys' : 'ai';
+    const tools = (m.ferramentas || []).length ? `<div class="ia-tools">${m.ferramentas.map(f => `<span class="${f.ok ? '' : 'bad'}">${esc(IA_TOOL[f.nome] || f.nome)}${f.ok ? '' : ' (erro)'}</span>`).join('')}</div>` : '';
+    return `<div class="ia-msg ${who}">${tools}<div class="b">${who === 'team' ? '<small>Equipe</small>' : ''}${iaText(m.texto)}</div><time>${esc((m.em || '').slice(11))}</time></div>`;
+  }).join('');
+}
+// *negrito* do WhatsApp e links clicaveis
+function iaText(t) {
+  return esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
+}
+function vIaTeste(C) {
+  const tel = UI.iaTel || '';
+  const semChave = !C.chaveConfigurada && !C.chavePlataforma;
+  const msgs = IA_CHAT && IA_CHAT.telefone === tel.replace(/\D/g, '') ? IA_CHAT.mensagens : [];
+  if (!IA_CHAT && tel.length >= 10) setTimeout(iaLoadChat);
+  return `<section class="panel"><div class="panel-h"><h2>Testar o atendente</h2><div class="r">${msgs.length ? `<button class="btn btn-ghost btn-sm" data-act="ia-reset">${ic('refresh')} Recomeçar</button>` : ''}</div></div><div class="panel-b">
+    ${semChave ? `<div class="callout gold" style="margin-top:0">${ic('info')}<span>Falta a chave da OpenAI. Cadastre em Configuração${isAdmin() ? '' : ' (somente administrador)'} para o atendente responder.</span></div>` : ''}
+    <p class="note" style="margin:0 0 12px">Converse como se fosse um cliente no WhatsApp. O telefone identifica o cliente: use o de alguém cadastrado para testar com histórico e pontos. Os agendamentos feitos aqui são de verdade; cancele depois na Agenda.</p>
+    <form class="form" id="ia-tel-form" style="margin:0 0 12px" novalidate><div class="fld" style="max-width:260px"><label for="ia-tel">Telefone do cliente no teste</label><input id="ia-tel" inputmode="tel" placeholder="(11) 99999-0000" value="${esc(tel ? fmtPhone(tel) : '')}" data-act="ia-tel"></div></form>
+    <div class="ia-chat" id="ia-chat">${msgs.length ? iaBubbles(msgs) : '<div class="ia-empty">Mande uma mensagem como cliente, por exemplo: "fala, tem horário amanhã à tarde pra corte?"</div>'}${IA_SENDING ? `${IA_PENDING ? `<div class="ia-msg me"><div class="b">${iaText(IA_PENDING)}</div></div>` : ''}<div class="ia-msg ai"><div class="b typing"><span></span><span></span><span></span></div></div>` : ''}</div>
+    <form class="ia-send" id="ia-form" novalidate><textarea id="ia-txt" class="ta" rows="1" placeholder="Escreva como cliente…" ${IA_SENDING ? 'disabled' : ''}></textarea><button class="btn btn-gold" data-act="ia-send" ${IA_SENDING ? 'disabled' : ''}>${ic('right')}<span class="sr">Enviar</span></button></form>
+    ${IA_CHAT && IA_CHAT.pausadaAte ? `<div class="callout gold">${ic('info')}<span>${IA_CHAT.escalonada ? 'O atendente chamou a equipe' : 'A equipe assumiu'}: a IA fica em silêncio até ${esc(IA_CHAT.pausadaAte.slice(11))}. <button class="link" data-act="ia-devolver" data-id="${IA_CHAT.id}">Devolver para a IA agora</button></span></div>` : ''}
+  </div></section>`;
+}
+function vIaConversas() {
+  const { d: L, wait } = load('ia-conv', '/gestao/atendente-ia/conversas?canal=whatsapp');
+  if (!L) return wait;
+  if (!L.length) return `<section class="panel"><div class="panel-b"><div class="empty">Nenhuma conversa do WhatsApp ainda. As conversas aparecem aqui quando o WhatsApp da barbearia for conectado ao atendente.</div></div></section>`;
+  return `<section class="panel"><div class="panel-b"><div class="list">${L.map(c => `<button class="lrow" data-act="ia-conv" data-id="${c.id}"><span style="min-width:0"><span class="nm" style="display:block">${esc(c.nome || fmtPhone(c.telefone))}${c.escalonada ? ' <span class="tag tag-gold">Chamou a equipe</span>' : c.pausadaAte ? ' <span class="tag">Equipe atendendo</span>' : ''}</span><span class="ds" style="display:block">${c.ultima ? `${c.ultima.autor === 'CLIENTE' ? '' : c.ultima.autor === 'IA' ? 'IA: ' : 'Equipe: '}${esc(c.ultima.texto)}` : ''}</span></span><span class="sm">${esc(c.em.slice(8, 10) + '/' + c.em.slice(5, 7) + ' ' + c.em.slice(11))}</span></button>`).join('')}</div></div></section>`;
+}
+function vIaConvModal(id) {
+  const c = need('ia-c:' + id, `/gestao/atendente-ia/conversas/${id}`, 'staff');
+  const head = `<div class="modal-h"><div><h3 id="mh">${c ? esc(c.nome || fmtPhone(c.telefone)) : 'Conversa'}</h3><p>${c ? esc(fmtPhone(c.telefone)) : ''}${c && c.motivo && c.escalonada ? ` · ${esc(c.motivo)}` : ''}</p></div><button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div>`;
+  if (!c) return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mh">${head}<div class="modal-b">${needErr('ia-c:' + id) ? vError(needErr('ia-c:' + id)) : vLoading()}</div></div>`;
+  return `<div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mh">${head}
+    <div class="modal-b"><div class="ia-chat tall">${iaBubbles(c.mensagens)}</div>
+    ${c.pausadaAte ? `<div class="callout gold">${ic('info')}<span>IA em silêncio até ${esc(c.pausadaAte.slice(11))}${c.escalonada ? ' (ela chamou a equipe)' : ''}.</span></div>` : ''}</div>
+    <div class="modal-f"><button class="btn btn-ghost" data-act="close">Fechar</button>${c.pausadaAte ? `<button class="btn btn-gold" data-act="ia-devolver" data-id="${c.id}">Devolver para a IA</button>` : `<button class="btn btn-line" data-act="ia-assumir" data-id="${c.id}">Assumir a conversa</button>`}</div></div>`;
+}
+function vIaConfig(C) {
+  const adm = isAdmin(), dis = adm ? '' : 'disabled';
+  const P = C.padroes;
+  const e = UI.iaErr;
+  const fld = (id, label, val, ph, extra = '', hint = '') => `<div class="fld"><label for="ia-${id}">${label}${hint ? `<em>${hint}</em>` : ''}</label><input id="ia-${id}" value="${esc(val)}" placeholder="${esc(ph || '')}" ${extra} ${dis}></div>`;
+  const area = (id, label, val, rows, hint = '', ph = '') => `<div class="fld"><label for="ia-${id}">${label}${hint ? `<em>${hint}</em>` : ''}</label><textarea id="ia-${id}" class="ta" rows="${rows}" placeholder="${esc(ph)}" ${dis}>${esc(val)}</textarea></div>`;
+  return `<section class="panel"><div class="panel-h"><h2>Atendente no WhatsApp</h2>${adm ? '' : '<span class="note">Somente administradores alteram.</span>'}</div><div class="panel-b">
+    <div style="display:flex;align-items:center;gap:12px"><button class="switch ${C.ativo ? 'on' : ''}" role="switch" aria-checked="${C.ativo}" aria-label="Atendente ligado no WhatsApp" ${adm ? `data-act="ia-toggle" data-on="${C.ativo}"` : 'disabled'}></button><span>${C.ativo ? 'Ligado: responde os clientes no WhatsApp' : 'Desligado no WhatsApp'}</span></div>
+    <p class="note" style="margin:10px 0 0">${C.whatsappConectado ? '' : 'O WhatsApp da barbearia ainda não está conectado (próxima etapa). Enquanto isso, teste à vontade na aba Testar.'}</p>
+  </div></section>
+  <section class="panel"><div class="panel-h"><h2>Persona e informações</h2></div><div class="panel-b">
+    <form class="form" id="ia-form-cfg" style="margin-top:0" novalidate>
+      <div class="fld-row">${fld('nome', 'Nome do atendente', C.nome, P.nome, 'maxlength="40"', 'vazio = padrão')}${fld('tom', 'Tom de voz', C.tom, P.tom, 'maxlength="300"')}</div>
+      ${area('info', 'Informações do negócio', C.informacoesNegocio || P.informacoesNegocio, 6, 'o atendente só responde o que estiver aqui ou no sistema', 'Endereço, formas de pagamento, estacionamento, regras da casa, tolerância de atraso, crianças…')}
+      ${area('prompt', 'Comportamento (prompt master)', C.promptPrincipal || P.promptPrincipal, 14, `<button class="link" type="button" data-act="ia-prompt-reset" ${dis}>Restaurar o padrão</button>`)}
+      <p class="note" style="margin:-4px 0 12px">Serviços, preços, barbeiros, horários livres, agendamentos e pontos vêm direto do sistema. As regras contra inventar informação ficam fixas e não precisam estar aqui.</p>
+      ${area('esc', 'Mensagem quando chama a equipe', C.mensagemEscalonamento, 2, '', P.mensagemEscalonamento)}
+      <div class="fld-row">${fld('num', 'WhatsApp da equipe para avisos', C.numeroEscalonamento ? fmtPhone(C.numeroEscalonamento) : '', '(11) 99999-0000', 'inputmode="tel"', 'quando a IA chama alguém')}${fld('ret', 'IA volta a responder depois de (min)', C.tempoRetornoMin, '', 'type="number" min="1" max="1440"')}</div>
+      ${fld('teste', 'Modo teste: responder só estes números', (C.numerosTeste || []).map(fmtPhone).join(', '), 'vazio = responde todos', '', 'separados por vírgula')}
+    </form>
+  </div></section>
+  <section class="panel"><div class="panel-h"><h2>Inteligência artificial</h2><span class="note">OpenAI</span></div><div class="panel-b">
+    <div class="fld-row"><div class="fld"><label for="ia-modelo">Modelo</label><select id="ia-modelo" class="sel" ${dis}><option value="">Padrão (${esc(P.modelo)})</option>${C.modelos.map(m => `<option value="${m}" ${C.modelo === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+    <div class="fld"><label for="ia-key">Chave da OpenAI${C.chaveConfigurada ? '<em>configurada</em>' : C.chavePlataforma ? '<em>usando a da plataforma</em>' : '<em>obrigatória</em>'}</label><input id="ia-key" type="password" autocomplete="off" placeholder="${C.chaveConfigurada ? '•••••••• (deixe vazio para manter)' : 'sk-...'}" ${dis}></div></div>
+    ${C.chaveConfigurada && adm ? `<button class="link" data-act="ia-key-del">Remover a chave cadastrada</button>` : ''}
+    ${e ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(e)}</div></div>` : ''}
+    ${adm ? `<div style="margin-top:14px"><button class="btn btn-gold" data-act="ia-save">Salvar atendente</button></div>` : ''}
+  </div></section>`;
+}
+function vAtendente() {
+  const { d: C, wait } = load('ia', '/gestao/atendente-ia');
+  if (!C) return wait;
+  const tab = UI.iaTab || 'teste';
+  const toolbar = `<div class="toolbar"><div class="seg2">${[['teste', 'Testar'], ['conversas', 'Conversas'], ['config', 'Configuração']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="iatab" data-k="${k}">${l}</button>`).join('')}</div></div>`;
+  return toolbar + (tab === 'config' ? vIaConfig(C) : tab === 'conversas' ? vIaConversas() : vIaTeste(C));
 }

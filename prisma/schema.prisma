@@ -121,6 +121,7 @@ model Cliente {
   vouchers           Voucher[]
   indicacoesFeitas   Indicacao[]       @relation("Indicador")
   indicacaoRecebida  Indicacao?        @relation("Indicado")
+  conversas          Conversa[]
 
   @@map("clientes")
 }
@@ -140,7 +141,7 @@ model Agendamento {
   precoCentavos           Int
   descontoCentavos        Int                  @default(0)
   status                  String               @default("agendado") // agendado | confirmado | concluido | cancelado
-  origem                  String               @default("site") // site | balcao
+  origem                  String               @default("site") // site | balcao | ia (atendente de IA)
   observacao              String?
   // nao_exigido | pendente | pago | expirado | cancelado (cobranca do site pelo Mercado Pago)
   pagamentoStatus         String               @default("nao_exigido")
@@ -277,23 +278,23 @@ model ItemCardapio {
 
 // Pedido de bebidas feito pelo cliente no site (tela Cardapio); a equipe acompanha na gestao.
 model PedidoBar {
-  id             String   @id @default(uuid())
-  numero         Int      @unique @default(autoincrement())
-  nome           String // quem pediu
-  profissionalId String? // quem esta atendendo (para a equipe achar a cadeira)
-  observacao     String   @default("")
-  itens          Json // [{ id, name, price, qty }] com o preco do momento do pedido
-  totalCentavos  Int
-  status         String   @default("novo") // novo | preparando | entregue | cancelado
-  clienteId      String?
+  id                String    @id @default(uuid())
+  numero            Int       @unique @default(autoincrement())
+  nome              String // quem pediu
+  profissionalId    String? // quem esta atendendo (para a equipe achar a cadeira)
+  observacao        String    @default("")
+  itens             Json // [{ id, name, price, qty }] com o preco do momento do pedido
+  totalCentavos     Int
+  status            String    @default("novo") // novo | preparando | entregue | cancelado
+  clienteId         String?
   // pagamento online (Mercado Pago): nenhum (paga na barbearia) | pendente | pago | expirado | estornado
   pagamentoStatus   String    @default("nenhum")
   pagamentoLink     String?
   pagamentoId       String?
   pagamentoExpiraEm DateTime?
   pagoEm            DateTime?
-  criadoEm       DateTime @default(now())
-  atualizadoEm   DateTime @updatedAt
+  criadoEm          DateTime  @default(now())
+  atualizadoEm      DateTime  @updatedAt
 
   @@index([status, criadoEm])
   @@index([pagamentoStatus])
@@ -316,4 +317,57 @@ model MovimentoEstoque {
   @@index([produtoId, criadoEm])
   @@index([tipo, criadoEm])
   @@map("movimentos_estoque")
+}
+
+// Atendente de IA (linha unica id = 1), no modelo do SMG Agendamentos: o que fica vazio usa o
+// padrao do codigo (backend/src/ia/padroes.ts). A chave da OpenAI nunca volta para o front.
+model AgenteIA {
+  id                    Int      @id @default(1)
+  ativo                 Boolean  @default(false) // responde no WhatsApp (o chat de teste da gestao funciona sempre)
+  nome                  String?
+  tom                   String?
+  promptPrincipal       String? // comportamento do atendente (vazio = prompt master padrao)
+  informacoesNegocio    String? // endereco, formas de pagamento, regras da casa
+  mensagemEscalonamento String?
+  numeroEscalonamento   String? // WhatsApp que recebe o aviso quando a IA chama a equipe
+  tempoRetornoMin       Int      @default(15) // pausa da IA depois que a equipe assume a conversa
+  modelo                String?
+  openaiApiKey          String?
+  numerosTeste          String[] @default([]) // com numeros aqui, a IA so responde a eles no WhatsApp
+  atualizadoEm          DateTime @updatedAt
+
+  @@map("agente_ia")
+}
+
+// Conversa do atendente (um por telefone e canal). canal "teste" = chat de teste da gestao.
+model Conversa {
+  id                  String             @id @default(uuid())
+  telefone            String
+  canal               String             @default("whatsapp") // whatsapp | teste
+  clienteId           String?
+  cliente             Cliente?           @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  nomeContato         String?
+  pausadaAte          DateTime? // equipe assumiu: a IA nao responde ate esta hora
+  escalonada          Boolean            @default(false)
+  motivoEscalonamento String?
+  ultimaMensagemEm    DateTime           @default(now())
+  criadoEm            DateTime           @default(now())
+  mensagens           MensagemConversa[]
+
+  @@unique([telefone, canal])
+  @@index([ultimaMensagemEm])
+  @@map("conversas")
+}
+
+model MensagemConversa {
+  id          String   @id @default(uuid())
+  conversaId  String
+  conversa    Conversa @relation(fields: [conversaId], references: [id], onDelete: Cascade)
+  autor       String // CLIENTE | IA | HUMANO | SISTEMA
+  texto       String
+  ferramentas Json? // ferramentas que a IA usou para esta resposta (conferencia na gestao)
+  criadoEm    DateTime @default(now())
+
+  @@index([conversaId, criadoEm])
+  @@map("mensagens_conversa")
 }

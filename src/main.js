@@ -13,7 +13,7 @@ const vBoot = () => `<div class="cx"><div class="scr pf"><div class="d-page"><di
 // que chegou em segundo plano (senao o campo seria apagado no meio da digitacao).
 function snapshotInputs() {
   const vals = {};
-  document.querySelectorAll('#app input[id], #app select[id], #layer input[id], #layer select[id], #layer textarea[id]').forEach(el => { vals[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  document.querySelectorAll('#app input[id], #app select[id], #app textarea[id], #layer input[id], #layer select[id], #layer textarea[id]').forEach(el => { vals[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
   const f = document.activeElement;
   return { vals, focus: f && f.id ? { id: f.id, s: f.selectionStart, e: f.selectionEnd } : null };
 }
@@ -49,6 +49,7 @@ function renderLayer() {
   if (L.kind === 'menu') inner = vMenu();
   else if (L.kind === 'amenu') inner = vAdminMenu();
   else if (L.kind === 'appt') inner = vApptModal(L.id);
+  else if (L.kind === 'ia-conv') inner = vIaConvModal(L.id);
   else if (L.kind === 'client') inner = vClientModal(L.id, L);
   else if (L.kind === 'svc-edit') inner = vSvcEdit(L.id, L);
   else if (L.kind === 'pro-edit') inner = vProEdit(L.id, L);
@@ -598,6 +599,43 @@ document.addEventListener('click', async e => {
         break;
       }
       case 'stktab': UI.stkTab = D.k; saveUI(); render(true); break;
+      /* ---- atendente IA ---- */
+      case 'iatab': UI.iaTab = D.k; UI.iaErr = null; saveUI(); if (D.k === 'conversas') invalidate('ia-conv'); render(true); if (D.k === 'teste') iaLoadChat(); break;
+      case 'ia-send': { e.preventDefault(); await iaSend(); break; }
+      case 'ia-reset': {
+        const tel = (UI.iaTel || '').replace(/\D/g, '');
+        try { await API.del(`/gestao/atendente-ia/teste/${tel}`, 'staff'); IA_CHAT = null; render(true); toast('Conversa de teste apagada. Pode começar de novo.'); }
+        catch (err) { toast(err.message, 'alert'); }
+        break;
+      }
+      case 'ia-conv': openLayer({ kind: 'ia-conv', id: D.id }); break;
+      case 'ia-assumir': case 'ia-devolver': {
+        try {
+          const c = await API.post(`/gestao/atendente-ia/conversas/${D.id}/${act === 'ia-assumir' ? 'assumir' : 'devolver'}`, {}, 'staff');
+          CACHE['ia-c:' + D.id] = { data: c, at: Date.now() }; invalidate('ia-conv');
+          if (IA_CHAT && IA_CHAT.id === c.id) IA_CHAT = c;
+          if (LAYER) renderLayer(); render(true);
+          toast(act === 'ia-assumir' ? 'Você assumiu: a IA fica em silêncio nesta conversa.' : 'A IA voltou a responder esta conversa.');
+        } catch (err) { toast(err.message, 'alert'); }
+        break;
+      }
+      case 'ia-toggle': await iaSave({ ativo: D.on !== 'true' }, D.on === 'true' ? 'Atendente desligado no WhatsApp.' : 'Atendente ligado no WhatsApp.'); break;
+      case 'ia-key-del': await iaSave({ removerChave: true }, 'Chave removida.'); break;
+      case 'ia-prompt-reset': { const C = CACHE.ia && CACHE.ia.data; const el = document.getElementById('ia-prompt'); if (C && el) { el.value = C.padroes.promptPrincipal; toast('Texto padrão de volta. Salve para valer.', 'info'); } break; }
+      case 'ia-save': {
+        e.preventDefault();
+        const done = busy(t, 'Salvando…');
+        const C = CACHE.ia && CACHE.ia.data;
+        const prompt = val('ia-prompt');
+        const body = {
+          nome: val('ia-nome'), tom: val('ia-tom'), informacoesNegocio: val('ia-info') === (C && C.padroes.informacoesNegocio) ? '' : val('ia-info'),
+          promptPrincipal: prompt, mensagemEscalonamento: val('ia-esc'), numeroEscalonamento: val('ia-num'),
+          tempoRetornoMin: Number(val('ia-ret')) || 15, numerosTeste: val('ia-teste').split(/[,;]+/).map(x => x.trim()).filter(Boolean),
+          modelo: val('ia-modelo'), ...(val('ia-key') ? { openaiApiKey: val('ia-key') } : {}),
+        };
+        await iaSave(body, 'Atendente salvo.', done);
+        break;
+      }
       case 'stksit': UI.stkSit = D.k; saveUI(); render(true); break;
       case 'prod-new': openLayer({ kind: 'prod-edit', id: null }); break;
       case 'prod-edit': openLayer({ kind: 'prod-edit', id: D.id }); break;
@@ -741,6 +779,8 @@ window.addEventListener('resize', vitBars);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && LAYER) { closeLayer(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr.click')) { e.preventDefault(); e.target.click(); }
+  // chat de teste: Enter envia, Shift+Enter quebra a linha
+  if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'ia-txt') { e.preventDefault(); iaSend(); }
 });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -751,6 +791,8 @@ document.addEventListener('input', e => {
     const pf = document.querySelector('.prefill'); if (pf) pf.remove();
   }
   if (t.id === 'ped-name') PEDF.name = t.value;
+  if (t.id === 'ia-tel') { t.value = fmtPhone(t.value); UI.iaTel = t.value.replace(/\D/g, ''); saveUI(); if (UI.iaTel.length >= 10) iaLoadChat(); }
+  if (t.id === 'ia-txt') { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; }
   if (t.id === 'ped-note') PEDF.note = t.value;
   if (t.id === 'ped-pro') PEDF.proId = t.value;
   if (t.id === 'stk-q') { UI.stkQ = t.value; const E = CACHE.estoque && CACHE.estoque.data; if (E) document.getElementById('stk-results').innerHTML = vStockList(E); }
@@ -786,7 +828,7 @@ document.addEventListener('focusout', e => {
   const k = t.id.slice(3), errs = validate(UI.draft), fld = t.closest('.fld');
   if (errs[k] && t.value) { if (!fld.classList.contains('err')) { fld.classList.add('err'); fld.insertAdjacentHTML('beforeend', `<div class="msg">${ic('alert')}${errs[k]}</div>`); } }
 });
-const SUBMIT = { 'dados-form': '#confirm-btn', 'pf-form': '[data-act="save-profile"]', 'svc-form': '[data-act="svc-save"]', 'pro-form': '[data-act="pro-save"]', 'entrar-form': '#entrar-form .btn-gold', 'staff-form': '[data-act="login-staff"]', 'na-form': '[data-act="new-appt-save"]', 'cfg-form': '[data-act="cfg-save"]', 'pw-form': '[data-act="pw-save"]', 'user-form': '[data-act="user-add"]', 'cp-form': '[data-act="client-pass-save"]', 'prod-form': '[data-act="prod-save"]', 'stk-form': '[data-act="stk-save"]', 'card-form': '[data-act="card-save"]', 'ped-form': '[data-act="cd-send"]', 'pv-form': '[data-act="pv-send"]', 'bo-form': '[data-act="bn-save"]' };
+const SUBMIT = { 'dados-form': '#confirm-btn', 'pf-form': '[data-act="save-profile"]', 'svc-form': '[data-act="svc-save"]', 'pro-form': '[data-act="pro-save"]', 'entrar-form': '#entrar-form .btn-gold', 'staff-form': '[data-act="login-staff"]', 'na-form': '[data-act="new-appt-save"]', 'cfg-form': '[data-act="cfg-save"]', 'pw-form': '[data-act="pw-save"]', 'user-form': '[data-act="user-add"]', 'cp-form': '[data-act="client-pass-save"]', 'prod-form': '[data-act="prod-save"]', 'stk-form': '[data-act="stk-save"]', 'card-form': '[data-act="card-save"]', 'ped-form': '[data-act="cd-send"]', 'pv-form': '[data-act="pv-send"]', 'bo-form': '[data-act="bn-save"]', 'ia-form': '[data-act="ia-send"]', 'ia-tel-form': '#ia-txt', 'ia-form-cfg': '[data-act="ia-save"]' };
 document.addEventListener('submit', e => {
   e.preventDefault();
   const sel = SUBMIT[e.target.id];
@@ -925,4 +967,53 @@ async function mountCard() {
       },
     });
   } catch (err) { msg(err.message || 'Não foi possível abrir o cartão. Pague com Pix.'); }
+}
+
+/* ============ atendente IA: chat de teste ============ */
+async function iaLoadChat() {
+  const tel = (UI.iaTel || '').replace(/\D/g, '');
+  if (tel.length < 10 || IA_SENDING) return;
+  try {
+    const c = await API.get(`/gestao/atendente-ia/teste/${tel}`, 'staff');
+    if ((UI.iaTel || '').replace(/\D/g, '') !== tel) return;
+    IA_CHAT = c || { telefone: tel, mensagens: [] };
+    if (UI.mode === 'admin' && UI.admin === 'atendente') { iaPaintChat(); }
+  } catch (e) { /* mostra vazio */ }
+}
+// redesenha so o chat (sem perder o que esta digitado nos outros campos)
+function iaPaintChat() {
+  const box = document.getElementById('ia-chat');
+  if (!box) return render(true);
+  const C = CACHE.ia && CACHE.ia.data;
+  if (!C) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = vIaTeste(C);
+  const novo = tmp.querySelector('#ia-chat'); box.innerHTML = novo.innerHTML; box.scrollTop = box.scrollHeight;
+  const sendNew = tmp.querySelector('#ia-form'), send = document.getElementById('ia-form');
+  if (send && sendNew) { const txt = document.getElementById('ia-txt'); const v = txt ? txt.value : ''; send.innerHTML = sendNew.innerHTML; const t2 = document.getElementById('ia-txt'); if (t2) { t2.value = IA_SENDING ? '' : v; if (!IA_SENDING) t2.focus(); } }
+  const panelB = box.closest('.panel-b'); const oldCall = panelB && panelB.querySelector(':scope > .callout.gold:last-child'); const newCall = tmp.querySelector('.panel-b > .callout.gold:last-child');
+  if (oldCall && oldCall !== panelB.querySelector('.callout')) oldCall.remove();
+  if (newCall && IA_CHAT && IA_CHAT.pausadaAte) panelB.appendChild(newCall);
+}
+async function iaSend() {
+  const el = document.getElementById('ia-txt');
+  const texto = el ? el.value.trim() : '';
+  const tel = (UI.iaTel || '').replace(/\D/g, '');
+  if (!texto) return;
+  if (tel.length < 10) { toast('Informe o telefone do cliente do teste (DDD + número).', 'alert'); document.getElementById('ia-tel')?.focus(); return; }
+  if (IA_SENDING) return;
+  IA_SENDING = true; IA_PENDING = texto;
+  if (!IA_CHAT || IA_CHAT.telefone !== tel) IA_CHAT = { telefone: tel, mensagens: [] };
+  iaPaintChat();
+  try {
+    const r = await API.post('/gestao/atendente-ia/teste', { telefone: tel, texto }, 'staff');
+    IA_CHAT = r.conversa;
+    if (r.ferramentas.some(f => ['criar_agendamento', 'remarcar_agendamento', 'cancelar_agendamento'].includes(f.nome) && f.ok)) { adminChanged(); toast('O atendente mexeu na agenda. Confira em Agenda.', 'calendar'); }
+  } catch (err) {
+    IA_CHAT.mensagens = [...IA_CHAT.mensagens, { autor: 'SISTEMA', texto: `Não foi possível responder: ${err.message}`, em: '' }];
+    const el2 = document.getElementById('ia-txt'); if (el2) el2.value = texto;
+  } finally { IA_SENDING = false; IA_PENDING = ''; iaPaintChat(); }
+}
+async function iaSave(body, msg, done) {
+  try { const c = await API.put('/gestao/atendente-ia', body, 'staff'); CACHE.ia = { data: c, at: Date.now() }; UI.iaErr = null; render(true); toast(msg); }
+  catch (err) { if (done) done(); UI.iaErr = err.message; render(true); }
 }

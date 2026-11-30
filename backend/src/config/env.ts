@@ -27,6 +27,12 @@ export const config = {
     .filter(Boolean),
   // Endereco publico do site (volta do pagamento, aviso do Mercado Pago e volta do OAuth).
   siteUrl: (process.env.SITE_URL || 'https://cidadenobre.147-93-145-137.sslip.io').replace(/\/+$/, ''),
+  // Atendente de IA: chave e modelo da plataforma (a gestao pode trocar pelos da barbearia).
+  openai: {
+    apiKey: process.env.OPENAI_API_KEY || '',
+    model: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
+    baseUrl: (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+  },
   // Mercado Pago: o app e da SMG (client_id/secret no .env); a barbearia conecta a conta
   // dela por OAuth e o dinheiro cai la. A SMG fica com a comissao (marketplace_fee).
   mercadoPago: {

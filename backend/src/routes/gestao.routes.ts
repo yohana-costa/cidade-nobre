@@ -65,4 +65,14 @@ router.get('/mercado-pago', c.statusMercadoPago);
 router.get('/mercado-pago/conectar', requireAdmin, c.conectarMercadoPago);
 router.post('/mercado-pago/desconectar', requireAdmin, c.desconectarMercadoPago);
 router.put('/mercado-pago', requireAdmin, c.cobrancaMercadoPago);
+// atendente de IA
+router.get('/atendente-ia', c.atendenteObter);
+router.put('/atendente-ia', requireAdmin, c.atendenteSalvar);
+router.post('/atendente-ia/teste', c.atendenteTestar);
+router.get('/atendente-ia/teste/:telefone', c.atendenteConversaTeste);
+router.delete('/atendente-ia/teste/:telefone', c.atendenteRecomecar);
+router.get('/atendente-ia/conversas', c.atendenteConversas);
+router.get('/atendente-ia/conversas/:id', c.atendenteConversa);
+router.post('/atendente-ia/conversas/:id/assumir', c.atendenteAssumir);
+router.post('/atendente-ia/conversas/:id/devolver', c.atendenteDevolver);
 export default router;

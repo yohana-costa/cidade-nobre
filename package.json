@@ -21,6 +21,8 @@
     "seed": "ts-node --transpile-only prisma/seed.ts"
   },
   "dependencies": {
+    "@langchain/core": "^0.3.80",
+    "@langchain/openai": "^0.6.17",
     "@prisma/client": "^5.22.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
