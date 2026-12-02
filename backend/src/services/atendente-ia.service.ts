@@ -6,6 +6,8 @@ import { falha } from '../lib/erros';
 import { carimbo } from '../lib/datas';
 import { configEfetiva, ENDERECO_PADRAO, linhaAgente, receberMensagem, telefoneLocal } from '../ia/atendente';
 import { PADROES, PROMPT_MASTER } from '../ia/padroes';
+import * as datafy from '../ia/datafy';
+import { urlWebhook } from '../ia/whatsapp';
 
 const MODELOS = ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o', 'gpt-5-mini', 'gpt-5'];
 
@@ -22,12 +24,27 @@ export async function obter() {
     tempoRetornoMin: a.tempoRetornoMin,
     modelo: a.modelo || '',
     numerosTeste: a.numerosTeste,
+    responderTodos: a.responderTodos,
     // a chave nunca volta para o front
     chaveConfigurada: !!a.openaiApiKey,
     chavePlataforma: !!config.openai.apiKey,
     modelos: MODELOS,
     padroes: { ...PADROES, informacoesNegocio: ENDERECO_PADRAO, promptPrincipal: PROMPT_MASTER, modelo: config.openai.model },
-    whatsappConectado: false, // a conexao do WhatsApp entra na proxima etapa
+    whatsappConectado: !!(a.datafyToken && a.datafyPhoneNumberId && a.datafySegredo),
+    // WhatsApp pela Datafy: tokens nunca voltam, so se estao cadastrados
+    whatsapp: {
+      canalId: a.datafyCanalId || '',
+      phoneNumberId: a.datafyPhoneNumberId || '',
+      telefone: a.datafyTelefone || '',
+      nome: a.datafyNome || '',
+      tokenConfigurado: !!a.datafyToken,
+      segredoConfigurado: !!a.datafySegredo,
+      contaTokenConfigurado: !!a.datafyContaToken,
+      contaTokenPlataforma: !!config.datafy.accountToken,
+      webhookUrl: urlWebhook(),
+      webhookEm: a.datafyWebhookEm ? carimbo(a.datafyWebhookEm) : null,
+      conectadoEm: a.datafyConectadoEm ? carimbo(a.datafyConectadoEm) : null,
+    },
   };
 }
 
@@ -44,7 +61,14 @@ const salvarSchema = z.object({
   modelo: txt(60),
   openaiApiKey: z.string().trim().max(300).optional(),
   removerChave: z.boolean().optional(),
-  numerosTeste: z.array(z.string()).max(20).optional(),
+  numerosTeste: z.array(z.string()).max(30).optional(),
+  responderTodos: z.boolean().optional(),
+  datafyCanalId: z.string().trim().max(80).optional(),
+  datafyPhoneNumberId: z.string().trim().max(40).optional().refine((v) => !v || /^\d{5,30}$/.test(v), 'Phone Number ID: só números.'),
+  datafyToken: z.string().trim().max(300).optional(),
+  datafySegredo: z.string().trim().max(300).optional(),
+  datafyContaToken: z.string().trim().max(300).optional(),
+  removerDatafy: z.boolean().optional(),
 });
 
 export async function salvar(body: unknown) {
@@ -52,6 +76,9 @@ export async function salvar(body: unknown) {
   await linhaAgente();
   const vazio = (v: string | undefined) => (v === undefined ? undefined : v || null);
   if (d.openaiApiKey && !/^sk-/.test(d.openaiApiKey)) throw falha(400, 'A chave da OpenAI começa com "sk-". Confira e cole de novo.');
+  if (d.datafyToken && !/^sk_live_/.test(d.datafyToken)) throw falha(400, 'O token do canal da Datafy começa com "sk_live_". Confira e cole de novo.');
+  if (d.datafySegredo && !/^whsec_/.test(d.datafySegredo)) throw falha(400, 'O segredo do webhook começa com "whsec_". Ele fica na aba Webhooks do número na Datafy.');
+  if (d.datafyContaToken && !/^sk_acct_/.test(d.datafyContaToken)) throw falha(400, 'O token da conta da Datafy começa com "sk_acct_" (Minha conta > Parceiros).');
   await prisma.agenteIA.update({
     where: { id: 1 },
     data: {
@@ -67,9 +94,63 @@ export async function salvar(body: unknown) {
       modelo: vazio(d.modelo),
       numerosTeste: d.numerosTeste?.map((n) => telefoneLocal(n)).filter((n) => n.length >= 10),
       ...(d.removerChave ? { openaiApiKey: null } : d.openaiApiKey ? { openaiApiKey: d.openaiApiKey } : {}),
+      responderTodos: d.responderTodos,
+      datafyCanalId: vazio(d.datafyCanalId),
+      datafyPhoneNumberId: vazio(d.datafyPhoneNumberId),
+      ...(d.removerDatafy
+        ? { datafyToken: null, datafySegredo: null, datafyContaToken: null, datafyConectadoEm: null, datafyWebhookEm: null }
+        : {
+            ...(d.datafyToken ? { datafyToken: d.datafyToken, datafyConectadoEm: null } : {}),
+            ...(d.datafySegredo ? { datafySegredo: d.datafySegredo } : {}),
+            ...(d.datafyContaToken ? { datafyContaToken: d.datafyContaToken } : {}),
+          }),
     },
   });
   return obter();
+}
+
+/*
+ * Conectar o WhatsApp (Datafy). Com o token da CONTA (sk_acct_) faz tudo sozinho: busca o token
+ * do canal, o segredo do webhook e o numero, e cadastra o webhook desta barbearia. So com o token
+ * do canal (sk_live_) confere o numero; o webhook e o segredo vem da aba Webhooks da Datafy.
+ */
+export async function conectarWhatsapp() {
+  let a = await linhaAgente();
+  const conta = a.datafyContaToken || config.datafy.accountToken;
+  const passos: string[] = [];
+  try {
+    if (conta && a.datafyCanalId) {
+      const c = await datafy.consultarCanal(conta, a.datafyCanalId);
+      if (!c.phoneNumberId) throw falha(400, 'Esse canal da Datafy ainda não tem número conectado. Conecte o número no painel da Datafy primeiro.');
+      a = await prisma.agenteIA.update({
+        where: { id: 1 },
+        data: {
+          datafyToken: c.token || a.datafyToken, datafySegredo: c.segredo || a.datafySegredo, datafyPhoneNumberId: c.phoneNumberId,
+          datafyWabaId: c.wabaId, datafyTelefone: c.telefone, datafyNome: c.nomeExibicao || c.nome || null,
+        },
+      });
+      passos.push('Canal encontrado na Datafy.');
+      if (c.pausado) passos.push('Atenção: o canal está pausado na Datafy.');
+      const url = urlWebhook();
+      if (!c.webhooks.some((w) => w.url === url && w.enabled)) {
+        await datafy.criarWebhook(conta, c.id, url);
+        passos.push('Webhook cadastrado na Datafy.');
+      } else passos.push('Webhook já estava cadastrado.');
+      a = await prisma.agenteIA.update({ where: { id: 1 }, data: { datafyWebhookEm: new Date() } });
+    }
+    if (!a.datafyToken || !a.datafyPhoneNumberId) throw falha(400, 'Falta o token do canal (sk_live_) e o Phone Number ID. Ou cadastre o token da conta (sk_acct_) com o ID do canal.');
+    const n = await datafy.dadosDoNumero({ token: a.datafyToken, phoneNumberId: a.datafyPhoneNumberId });
+    await prisma.agenteIA.update({
+      where: { id: 1 },
+      data: { datafyConectadoEm: new Date(), ...(n.display_phone_number ? { datafyTelefone: n.display_phone_number } : {}), ...(n.verified_name ? { datafyNome: n.verified_name } : {}) },
+    });
+    passos.push('Token do canal conferido: a IA consegue enviar por este número.');
+    if (!a.datafySegredo) passos.push('Falta o segredo do webhook (whsec_): sem ele as mensagens que chegam são ignoradas.');
+  } catch (e) {
+    if (e instanceof datafy.DatafyErro) throw falha(400, e.message);
+    throw e;
+  }
+  return { ...(await obter()), passos };
 }
 
 /* ============ chat de teste ============ */

@@ -33,6 +33,12 @@ export const config = {
     model: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
     baseUrl: (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
   },
+  // WhatsApp pela Datafy (espelho da Cloud API da Meta). Os tokens ficam na gestao (banco);
+  // DATAFY_ACCOUNT_TOKEN e so um reserva do servidor. A base muda so nos testes locais.
+  datafy: {
+    apiBase: (process.env.DATAFY_API_BASE || 'https://cloud.datafyapi.com.br').replace(/\/+$/, ''),
+    accountToken: process.env.DATAFY_ACCOUNT_TOKEN || '',
+  },
   // Mercado Pago: o app e da SMG (client_id/secret no .env); a barbearia conecta a conta
   // dela por OAuth e o dinheiro cai la. A SMG fica com a comissao (marketplace_fee).
   mercadoPago: {

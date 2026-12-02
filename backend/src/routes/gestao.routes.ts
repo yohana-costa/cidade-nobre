@@ -68,6 +68,7 @@ router.put('/mercado-pago', requireAdmin, c.cobrancaMercadoPago);
 // atendente de IA
 router.get('/atendente-ia', c.atendenteObter);
 router.put('/atendente-ia', requireAdmin, c.atendenteSalvar);
+router.post('/atendente-ia/whatsapp/conectar', requireAdmin, c.atendenteConectarWhatsapp);
 router.post('/atendente-ia/teste', c.atendenteTestar);
 router.get('/atendente-ia/teste/:telefone', c.atendenteConversaTeste);
 router.delete('/atendente-ia/teste/:telefone', c.atendenteRecomecar);

@@ -761,9 +761,15 @@ function vIaConfig(C) {
   const fld = (id, label, val, ph, extra = '', hint = '') => `<div class="fld"><label for="ia-${id}">${label}${hint ? `<em>${hint}</em>` : ''}</label><input id="ia-${id}" value="${esc(val)}" placeholder="${esc(ph || '')}" ${extra} ${dis}></div>`;
   const area = (id, label, val, rows, hint = '', ph = '') => `<div class="fld"><label for="ia-${id}">${label}${hint ? `<em>${hint}</em>` : ''}</label><textarea id="ia-${id}" class="ta" rows="${rows}" placeholder="${esc(ph)}" ${dis}>${esc(val)}</textarea></div>`;
   return `<section class="panel"><div class="panel-h"><h2>Atendente no WhatsApp</h2>${adm ? '' : '<span class="note">Somente administradores alteram.</span>'}</div><div class="panel-b">
-    <div style="display:flex;align-items:center;gap:12px"><button class="switch ${C.ativo ? 'on' : ''}" role="switch" aria-checked="${C.ativo}" aria-label="Atendente ligado no WhatsApp" ${adm ? `data-act="ia-toggle" data-on="${C.ativo}"` : 'disabled'}></button><span>${C.ativo ? 'Ligado: responde os clientes no WhatsApp' : 'Desligado no WhatsApp'}</span></div>
-    <p class="note" style="margin:10px 0 0">${C.whatsappConectado ? '' : 'O WhatsApp da barbearia ainda não está conectado (próxima etapa). Enquanto isso, teste à vontade na aba Testar.'}</p>
+    <div style="display:flex;align-items:center;gap:12px"><button class="switch ${C.ativo ? 'on' : ''}" role="switch" aria-checked="${C.ativo}" aria-label="Atendente ligado no WhatsApp" ${adm ? `data-act="ia-toggle" data-on="${C.ativo}"` : 'disabled'}></button><span>${!C.ativo ? 'Desligado no WhatsApp' : C.responderTodos ? 'Ligado: responde todos os clientes no WhatsApp' : `Ligado: responde só ${(C.numerosTeste || []).length === 1 ? 'o número liberado' : `os ${(C.numerosTeste || []).length} números liberados`}`}</span></div>
+    <p class="note" style="margin:10px 0 0">${!C.whatsappConectado ? 'O WhatsApp ainda não está conectado: preencha a seção WhatsApp (Datafy) abaixo. Enquanto isso, teste à vontade na aba Testar.' : C.ativo && !C.responderTodos && !(C.numerosTeste || []).length ? 'Nenhum número liberado ainda: a IA não responde ninguém até você liberar.' : 'Mensagens de quem não está liberado ficam gravadas em Conversas, sem resposta da IA.'}</p>
+    <form class="form" id="ia-form-quem" style="margin-top:14px" novalidate><div class="fld-row">
+      <div class="fld"><label for="ia-quem">Quem a IA responde</label><select id="ia-quem" class="sel" ${dis}><option value="liberados" ${C.responderTodos ? '' : 'selected'}>Só os números liberados</option><option value="todos" ${C.responderTodos ? 'selected' : ''}>Todos os clientes</option></select></div>
+      ${fld('teste', 'Números liberados', (C.numerosTeste || []).map(fmtPhone).join(', '), '(11) 99999-0000, (11) 98888-0000', 'inputmode="tel"', 'separados por vírgula')}
+    </div></form>
+    ${adm ? `<button class="btn btn-gold btn-sm" data-act="ia-save">Salvar</button>` : ''}
   </div></section>
+  ${vIaWhats(C, adm, dis)}
   <section class="panel"><div class="panel-h"><h2>Persona e informações</h2></div><div class="panel-b">
     <form class="form" id="ia-form-cfg" style="margin-top:0" novalidate>
       <div class="fld-row">${fld('nome', 'Nome do atendente', C.nome, P.nome, 'maxlength="40"', 'vazio = padrão')}${fld('tom', 'Tom de voz', C.tom, P.tom, 'maxlength="300"')}</div>
@@ -772,7 +778,6 @@ function vIaConfig(C) {
       <p class="note" style="margin:-4px 0 12px">Serviços, preços, barbeiros, horários livres, agendamentos e pontos vêm direto do sistema. As regras contra inventar informação ficam fixas e não precisam estar aqui.</p>
       ${area('esc', 'Mensagem quando chama a equipe', C.mensagemEscalonamento, 2, '', P.mensagemEscalonamento)}
       <div class="fld-row">${fld('num', 'WhatsApp da equipe para avisos', C.numeroEscalonamento ? fmtPhone(C.numeroEscalonamento) : '', '(11) 99999-0000', 'inputmode="tel"', 'quando a IA chama alguém')}${fld('ret', 'IA volta a responder depois de (min)', C.tempoRetornoMin, '', 'type="number" min="1" max="1440"')}</div>
-      ${fld('teste', 'Modo teste: responder só estes números', (C.numerosTeste || []).map(fmtPhone).join(', '), 'vazio = responde todos', '', 'separados por vírgula')}
     </form>
   </div></section>
   <section class="panel"><div class="panel-h"><h2>Inteligência artificial</h2><span class="note">OpenAI</span></div><div class="panel-b">
@@ -781,6 +786,28 @@ function vIaConfig(C) {
     ${C.chaveConfigurada && adm ? `<button class="link" data-act="ia-key-del">Remover a chave cadastrada</button>` : ''}
     ${e ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(e)}</div></div>` : ''}
     ${adm ? `<div style="margin-top:14px"><button class="btn btn-gold" data-act="ia-save">Salvar atendente</button></div>` : ''}
+  </div></section>`;
+}
+// WhatsApp pela Datafy: com o token da conta a gestao busca o resto e cadastra o webhook sozinha
+function vIaWhats(C, adm, dis) {
+  const W = C.whatsapp || {};
+  const pw = (id, label, ok, ph, hint) => `<div class="fld"><label for="ia-${id}">${label}${ok ? '<em>cadastrado</em>' : hint ? `<em>${hint}</em>` : ''}</label><input id="ia-${id}" type="password" autocomplete="off" placeholder="${ok ? '•••••••• (deixe vazio para manter)' : ph}" ${dis}></div>`;
+  const passos = UI.iaPassos || [];
+  return `<section class="panel"><div class="panel-h"><h2>WhatsApp (Datafy)</h2><span class="tag ${C.whatsappConectado ? 'tag-gold' : ''}">${C.whatsappConectado ? 'Conectado' : 'Não conectado'}</span></div><div class="panel-b">
+    ${W.telefone || W.nome ? `<p style="margin:0 0 12px"><b>${esc(W.nome || 'WhatsApp')}</b> ${W.telefone ? `· ${esc(W.telefone)}` : ''}${W.conectadoEm ? `<span class="note"> · conferido em ${esc(W.conectadoEm.slice(8, 10) + '/' + W.conectadoEm.slice(5, 7) + ' ' + W.conectadoEm.slice(11))}</span>` : ''}</p>` : ''}
+    <form class="form" id="ia-form-wa" style="margin-top:0" novalidate>
+      <div class="fld-row">
+        <div class="fld"><label for="ia-canal">ID do canal</label><input id="ia-canal" value="${esc(W.canalId || '')}" placeholder="da1190ec-…" ${dis}></div>
+        <div class="fld"><label for="ia-pnid">Phone Number ID</label><input id="ia-pnid" inputmode="numeric" value="${esc(W.phoneNumberId || '')}" placeholder="só números" ${dis}></div>
+      </div>
+      <div class="fld-row">${pw('dtok', 'Token do canal', W.tokenConfigurado, 'sk_live_…', 'Configurações do número')}${pw('dsec', 'Segredo do webhook', W.segredoConfigurado, 'whsec_…', 'aba Webhooks')}</div>
+      ${pw('dacct', 'Token da conta Datafy (opcional)', W.contaTokenConfigurado, 'sk_acct_…', W.contaTokenPlataforma ? 'usando o do servidor' : 'Minha conta > Parceiros')}
+      <p class="note" style="margin:-4px 0 12px">Com o token da conta, o botão abaixo busca o token do canal, o segredo e o número sozinho e já cadastra o webhook. Sem ele, cole o token do canal e o segredo e cadastre o endereço abaixo na aba Webhooks do número, com os eventos <b>messages</b> e <b>smb_message_echoes</b>.</p>
+      <div class="fld"><label for="ia-wurl">Endereço do webhook${W.webhookEm ? '<em>cadastrado na Datafy</em>' : ''}</label><input id="ia-wurl" value="${esc(W.webhookUrl || '')}" readonly></div>
+    </form>
+    ${passos.length ? `<ul class="note" style="margin:0 0 12px;padding-left:18px">${passos.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+    ${UI.iaWaErr ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(UI.iaWaErr)}</div></div>` : ''}
+    ${adm ? `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn btn-gold" data-act="ia-wa-conectar">Salvar e conectar</button>${W.tokenConfigurado || W.segredoConfigurado || W.contaTokenConfigurado ? `<button class="link" data-act="ia-wa-del">Remover tokens do WhatsApp</button>` : ''}</div>` : ''}
   </div></section>`;
 }
 function vAtendente() {

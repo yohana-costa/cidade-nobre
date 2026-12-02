@@ -322,19 +322,32 @@ model MovimentoEstoque {
 // Atendente de IA (linha unica id = 1), no modelo do SMG Agendamentos: o que fica vazio usa o
 // padrao do codigo (backend/src/ia/padroes.ts). A chave da OpenAI nunca volta para o front.
 model AgenteIA {
-  id                    Int      @id @default(1)
-  ativo                 Boolean  @default(false) // responde no WhatsApp (o chat de teste da gestao funciona sempre)
+  id                    Int       @id @default(1)
+  ativo                 Boolean   @default(false) // responde no WhatsApp (o chat de teste da gestao funciona sempre)
   nome                  String?
   tom                   String?
   promptPrincipal       String? // comportamento do atendente (vazio = prompt master padrao)
   informacoesNegocio    String? // endereco, formas de pagamento, regras da casa
   mensagemEscalonamento String?
   numeroEscalonamento   String? // WhatsApp que recebe o aviso quando a IA chama a equipe
-  tempoRetornoMin       Int      @default(15) // pausa da IA depois que a equipe assume a conversa
+  tempoRetornoMin       Int       @default(15) // pausa da IA depois que a equipe assume a conversa
   modelo                String?
   openaiApiKey          String?
-  numerosTeste          String[] @default([]) // com numeros aqui, a IA so responde a eles no WhatsApp
-  atualizadoEm          DateTime @updatedAt
+  numerosTeste          String[]  @default([]) // numeros liberados: a IA so responde a eles no WhatsApp
+  responderTodos        Boolean   @default(false) // false = so os numeros liberados; true = todo mundo
+  // WhatsApp pela Datafy (espelho da API oficial da Meta). Tokens nunca voltam para o front.
+  datafyContaToken      String? // sk_acct_ (vazio = DATAFY_ACCOUNT_TOKEN do servidor)
+  datafyCanalId         String?
+  datafyToken           String? // sk_live_ do canal
+  datafySegredo         String? // whsec_ que assina o webhook
+  datafyPhoneNumberId   String?
+  datafyWabaId          String?
+  datafyTelefone        String?
+  datafyNome            String?
+  datafyAssinadoEm      DateTime?
+  datafyWebhookEm       DateTime?
+  datafyConectadoEm     DateTime?
+  atualizadoEm          DateTime  @updatedAt
 
   @@map("agente_ia")
 }
@@ -366,6 +379,7 @@ model MensagemConversa {
   autor       String // CLIENTE | IA | HUMANO | SISTEMA
   texto       String
   ferramentas Json? // ferramentas que a IA usou para esta resposta (conferencia na gestao)
+  externalId  String?  @unique // id da mensagem no WhatsApp (wamid): evita responder duas vezes
   criadoEm    DateTime @default(now())
 
   @@index([conversaId, criadoEm])

@@ -82,6 +82,7 @@ export const statusPedidoBar = h((req) => bar.mudarStatus(req.params.id, req.bod
 import * as atendente from '../services/atendente-ia.service';
 export const atendenteObter = h(() => atendente.obter());
 export const atendenteSalvar = h((req) => atendente.salvar(req.body));
+export const atendenteConectarWhatsapp = h(() => atendente.conectarWhatsapp());
 export const atendenteTestar = h((req) => atendente.testar(req.body));
 export const atendenteConversaTeste = h((req) => atendente.conversaTeste(String(req.params.telefone || '')));
 export const atendenteRecomecar = h((req) => atendente.recomecarTeste(String(req.params.telefone || '')));

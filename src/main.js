@@ -621,6 +621,22 @@ document.addEventListener('click', async e => {
       }
       case 'ia-toggle': await iaSave({ ativo: D.on !== 'true' }, D.on === 'true' ? 'Atendente desligado no WhatsApp.' : 'Atendente ligado no WhatsApp.'); break;
       case 'ia-key-del': await iaSave({ removerChave: true }, 'Chave removida.'); break;
+      case 'ia-wa-del': await iaSave({ removerDatafy: true }, 'Tokens do WhatsApp removidos.'); UI.iaPassos = null; break;
+      case 'ia-wa-conectar': {
+        e.preventDefault();
+        const done = busy(t, 'Conectando…');
+        const body = {
+          datafyCanalId: val('ia-canal'), datafyPhoneNumberId: val('ia-pnid'),
+          ...(val('ia-dtok') ? { datafyToken: val('ia-dtok') } : {}), ...(val('ia-dsec') ? { datafySegredo: val('ia-dsec') } : {}), ...(val('ia-dacct') ? { datafyContaToken: val('ia-dacct') } : {}),
+        };
+        try {
+          await API.put('/gestao/atendente-ia', body, 'staff');
+          const c = await API.post('/gestao/atendente-ia/whatsapp/conectar', {}, 'staff');
+          UI.iaPassos = c.passos; delete c.passos; CACHE.ia = { data: c, at: Date.now() }; UI.iaWaErr = null; render(true);
+          toast('WhatsApp conectado.');
+        } catch (err) { done(); UI.iaWaErr = err.message; invalidate('ia'); render(true); }
+        break;
+      }
       case 'ia-prompt-reset': { const C = CACHE.ia && CACHE.ia.data; const el = document.getElementById('ia-prompt'); if (C && el) { el.value = C.padroes.promptPrincipal; toast('Texto padrão de volta. Salve para valer.', 'info'); } break; }
       case 'ia-save': {
         e.preventDefault();
@@ -631,6 +647,7 @@ document.addEventListener('click', async e => {
           nome: val('ia-nome'), tom: val('ia-tom'), informacoesNegocio: val('ia-info') === (C && C.padroes.informacoesNegocio) ? '' : val('ia-info'),
           promptPrincipal: prompt, mensagemEscalonamento: val('ia-esc'), numeroEscalonamento: val('ia-num'),
           tempoRetornoMin: Number(val('ia-ret')) || 15, numerosTeste: val('ia-teste').split(/[,;]+/).map(x => x.trim()).filter(Boolean),
+          responderTodos: val('ia-quem') === 'todos',
           modelo: val('ia-modelo'), ...(val('ia-key') ? { openaiApiKey: val('ia-key') } : {}),
         };
         await iaSave(body, 'Atendente salvo.', done);

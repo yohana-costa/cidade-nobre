@@ -192,19 +192,27 @@ export interface Resultado { respostas: string[]; escalonada: boolean; pausada: 
 
 /*
  * Mensagem do cliente -> respostas da IA.
- * canal "whatsapp": respeita ligado/desligado e o modo teste (numerosTeste).
+ * canal "whatsapp": respeita ligado/desligado e os numeros liberados (numerosTeste / responderTodos).
  * canal "teste": chat de teste da gestao, responde sempre (para testar antes de ligar).
+ * jaSalva: o webhook do WhatsApp ja gravou as mensagens do cliente (uma por wamid) antes de juntar.
  */
-export function receberMensagem(o: { telefone: string; texto: string; canal?: 'whatsapp' | 'teste'; nomeContato?: string | null }): Promise<Resultado> {
+export function receberMensagem(o: { telefone: string; texto: string; canal?: 'whatsapp' | 'teste'; nomeContato?: string | null; jaSalva?: boolean }): Promise<Resultado> {
   const canal = o.canal || 'whatsapp';
   const telefone = telefoneLocal(o.telefone);
   if (!/^\d{10,11}$/.test(telefone)) throw falha(400, 'Telefone inválido: use DDD + número.');
   const texto = String(o.texto || '').trim().slice(0, 2000);
   if (!texto) throw falha(400, 'Mensagem vazia.');
-  return naFila(`${canal}:${telefone}`, () => processar(telefone, texto, canal, o.nomeContato || null));
+  return naFila(`${canal}:${telefone}`, () => processar(telefone, texto, canal, o.nomeContato || null, !!o.jaSalva));
 }
 
-async function processar(telefone: string, texto: string, canal: 'whatsapp' | 'teste', nomeContato: string | null): Promise<Resultado> {
+// No WhatsApp a IA so responde quem esta liberado, a menos que a gestao marque "responder todos".
+export function numeroLiberado(linha: { responderTodos: boolean; numerosTeste: string[] }, telefone: string) {
+  if (linha.responderTodos) return true;
+  const alvo = variantesTelefone(telefoneLocal(telefone));
+  return linha.numerosTeste.some((n) => variantesTelefone(telefoneLocal(n)).some((v) => alvo.includes(v)));
+}
+
+async function processar(telefone: string, texto: string, canal: 'whatsapp' | 'teste', nomeContato: string | null, jaSalva: boolean): Promise<Resultado> {
   const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
   const cliente = await prisma.cliente.findFirst({ where: { telefone: { in: variantesTelefone(telefone) } } });
   let conversa = await prisma.conversa.upsert({
@@ -213,13 +221,11 @@ async function processar(telefone: string, texto: string, canal: 'whatsapp' | 't
     update: { ultimaMensagemEm: new Date(), ...(cliente ? { clienteId: cliente.id } : {}), ...(nomeContato ? { nomeContato } : {}) },
   });
   const ultimaAntes = await prisma.mensagemConversa.findFirst({ where: { conversaId: conversa.id, autor: { not: 'CLIENTE' } }, orderBy: { criadoEm: 'desc' }, select: { criadoEm: true } });
-  await prisma.mensagemConversa.create({ data: { conversaId: conversa.id, autor: 'CLIENTE', texto } });
+  if (!jaSalva) await prisma.mensagemConversa.create({ data: { conversaId: conversa.id, autor: 'CLIENTE', texto } });
   const base = { respostas: [] as string[], escalonada: conversa.escalonada, pausada: false, usos: [] as Uso[], conversaId: conversa.id };
 
   if (canal === 'whatsapp') {
-    if (!ag.linha.ativo) return base;
-    const teste = ag.linha.numerosTeste;
-    if (teste.length && !teste.some((n) => variantesTelefone(telefoneLocal(n)).some((v) => variantesTelefone(telefone).includes(v)))) return base;
+    if (!ag.linha.ativo || !numeroLiberado(ag.linha, telefone)) return base;
   }
   // equipe assumiu: a IA fica quieta ate o fim da pausa
   if (conversa.pausadaAte && conversa.pausadaAte > new Date()) return { ...base, pausada: true };
