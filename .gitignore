@@ -16,3 +16,5 @@ dist/
 build/
 # fotos enviadas pela gestao (dev local)
 uploads/
+
+backups-auto/

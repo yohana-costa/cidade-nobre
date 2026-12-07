@@ -182,3 +182,7 @@ Seed (só na primeira vez; é idempotente):
 ```bash
 docker exec cidadenobre_api node build/prisma/seed.js
 ```
+
+## Deploy
+
+Automático: a cada minuto a VPS (147.93.145.137) confere a `main` do GitHub. Commit novo = backup do banco em `backups-auto/`, `git pull` e `docker compose up -d --build` da API e do site. Script: `/root/apps/auto-deploy.sh`, log: `/var/log/auto-deploy-*.log`.
