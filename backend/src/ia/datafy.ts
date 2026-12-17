@@ -67,6 +67,25 @@ export async function enviarImagem(l: Linha, para: string, link: string, legenda
   return r.messages?.[0]?.id || null;
 }
 
+// template aprovado (fora da janela de 24h a Meta so entrega template)
+export async function enviarTemplate(l: Linha, para: string, nome: string, parametros: string[] = [], idioma = 'pt_BR'): Promise<string | null> {
+  const template: Record<string, unknown> = { name: nome, language: { code: idioma } };
+  if (parametros.length) template.components = [{ type: 'body', parameters: parametros.map((t) => ({ type: 'text', text: String(t).replace(/\s+/g, ' ').trim().slice(0, 900) || '-' })) }];
+  const r = await chamar<{ messages?: { id?: string }[] }>(l.token, 'POST', `/v1/${encodeURIComponent(l.phoneNumberId)}/messages`, {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: para, type: 'template', template,
+  });
+  return r.messages?.[0]?.id || null;
+}
+
+// POST/GET /{waba_id}/message_templates: a Datafy espelha a Meta com o token do canal (como no SMG Agendamentos)
+export async function listarTemplates(l: Linha, wabaId: string) {
+  const r = await chamar<{ data?: { name: string; status: string; language: string }[] }>(l.token, 'GET', `/v1/${encodeURIComponent(wabaId)}/message_templates?limit=100`);
+  return r.data || [];
+}
+export async function criarTemplate(l: Linha, wabaId: string, corpo: Record<string, unknown>) {
+  return chamar(l.token, 'POST', `/v1/${encodeURIComponent(wabaId)}/message_templates`, corpo);
+}
+
 // marca como lida e (opcional) mostra "digitando..." ate a resposta sair (some sozinho em 25s)
 export async function marcarLida(l: Linha, wamid: string, digitando = false) {
   await chamar(l.token, 'POST', `/v1/${encodeURIComponent(l.phoneNumberId)}/messages`, {

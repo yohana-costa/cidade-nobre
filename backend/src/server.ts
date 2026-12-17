@@ -1,6 +1,7 @@
 import app from './app';
 import { config } from './config/env';
 import { conciliar } from './services/pagamentos.service';
+import { iniciarRelatorioAutomatico } from './ia/relatorio-automatico';
 
 // Servidor da API (desenvolvimento local e VPS/Docker). Na Vercel quem atende e api/index.ts (sem listen).
 app.listen(config.port, () => {
@@ -11,3 +12,6 @@ app.listen(config.port, () => {
 // Pagamentos do site: confere os pendentes e libera os horarios vencidos a cada 2 minutos.
 setTimeout(conciliar, 15 * 1000);
 setInterval(conciliar, 2 * 60 * 1000);
+
+// Assistente pessoal do dono: relatorio automatico das 10h (Brasilia) no WhatsApp.
+iniciarRelatorioAutomatico();

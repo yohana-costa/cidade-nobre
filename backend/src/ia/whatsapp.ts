@@ -153,6 +153,11 @@ async function entradaDono(telefone: string, para: string, texto: string, wamid:
   }
   if (c.modoCliente) return false;
   if (!(await gravar(c.id, 'CLIENTE', texto.slice(0, 2000), wamid))) return true;
+  // botao do template do relatorio das 10h: manda o relatorio guardado, sem passar pela IA
+  if (/^ver relat[oó]rio$/.test(comando)) {
+    const { verRelatorio } = await import('./relatorio-automatico');
+    if (await verRelatorio(c.id, para).catch((e) => { console.error('[relatorio] reenvio falhou', e); return false; })) return true;
+  }
   await prisma.conversa.update({ where: { id: c.id }, data: { ultimaMensagemEm: new Date() } });
   const chave = `dono:${telefone}`;
   const antes = pendentes.get(chave);

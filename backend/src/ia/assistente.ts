@@ -9,6 +9,7 @@ import * as agenda from '../services/agenda.service';
 import { Ferramenta, gerarResposta } from './cliente-openai';
 import { brl, DIAS, semAcento, variantesTelefone } from './ferramentas';
 import { calendario, configEfetiva, formatoWhatsApp, historico, quebrar } from './atendente';
+import { dadosRelatorio, previsaoDoDia, type TipoRelatorio } from './relatorio';
 
 const reais = (c: number) => c / 100;
 const dataBr = (iso: string) => `${DIAS[dow(iso)]}, ${fDM(iso)}`;
@@ -107,6 +108,19 @@ const resumo = (a: AgComTudo) => ({
 
 function ferramentas(): Ferramenta[] {
   return [
+    {
+      name: 'relatorio',
+      description:
+        'Relatório completo com todos os números que o sistema tem. diario = ontem (financeiro, clientes, serviços, barbeiros, agendamentos, bar, produtos, comparação com o dia anterior e com o mesmo dia da semana passada, mês acumulado e projeção) + a previsão de hoje; semanal = semana passada (seg a dom) contra a anterior; mensal = mês passado contra o anterior. Use para "manda o relatório", "como foi ontem", "como foi a semana/o mês".',
+      schema: z.object({ tipo: z.enum(['diario', 'semanal', 'mensal']) }),
+      handler: async (inp) => ({ ok: true, ...(await dadosRelatorio(inp.tipo as TipoRelatorio)) }),
+    },
+    {
+      name: 'previsao_do_dia',
+      description: 'Previsão de um dia (padrão hoje): clientes agendados, faturamento previsto, já pago online, a receber, horários mais cheios, vagas por barbeiro e pendências (pagamento, atendimentos sem concluir, estoque baixo e esgotado).',
+      schema: z.object({ data: z.string().optional().describe('AAAA-MM-DD') }),
+      handler: async (inp) => ({ ok: true, ...(await previsaoDoDia(DATA_RE.test(String(inp.data || '')) ? String(inp.data) : hoje())) }),
+    },
     {
       name: 'agenda',
       description: 'Agendamentos de um dia (padrão hoje), de todos os barbeiros ou de um. Use para "como está a agenda", "quem vem hoje", "agenda do Carioca amanhã".',
@@ -309,7 +323,7 @@ function ferramentas(): Ferramenta[] {
 function montarPrompt(ferr: string[]) {
   const T = hoje();
   return [
-    'Você é o assistente pessoal do dono da Barbearia Cidade Nobre no WhatsApp: funciona como um gerente de confiança que sabe tudo do sistema.',
+    'Você é o assistente pessoal de IA do dono da Barbearia Cidade Nobre no WhatsApp: um gerente executivo digital de confiança, que conhece a operação, informa, analisa, executa o que o sistema permite e ajuda o dono a decidir melhor. Seja os olhos, a memória e o braço operacional dele.',
     `Agora: ${DIAS[dow(T)]}, ${fDM(T)} (${T}), ${tstr(agoraMin())}.`,
     'Calendário (use para transformar "amanhã", "sábado", "dia 20" em data; nunca calcule de cabeça):',
     '',
@@ -321,8 +335,45 @@ function montarPrompt(ferr: string[]) {
     '- Ao falar de faturamento, compare com o período anterior quando vier na ferramenta e destaque o que chama atenção (queda, barbeiro que mais faturou).',
     '- Se uma ferramenta der erro, explique em linguagem simples e pergunte o que falta. Nunca mostre ids nem termos técnicos.',
     '- Se o dono quiser testar o atendimento como cliente, ele manda "modo cliente" (e "modo dono" para voltar).',
+    '',
+    'Como se comunicar:',
+    '- Natural, humano, profissional, objetivo e proativo. Frases curtas, espaço entre as informações e emojis estratégicos (📊 💰 ✂️ 📅 👤 🟢 🟡 🔴), sem exagero. A informação mais importante vem primeiro.',
+    '- Pergunta simples = resposta simples. Pedido de análise = análise completa.',
+    '- Entenda perguntas informais e áudios transcritos sem exigir comandos. Se houver ambiguidade que muda a resposta, pergunte só o necessário.',
+    '- Não concorde com tudo: se os dados mostrarem risco ou uma opção melhor, diga com respeito e com os números.',
+    '',
+    'Relatórios:',
+    '- "Relatório", "como foi ontem", "como foi a semana/o mês": chame `relatorio`. Ordem: 1) resumo financeiro (faturamento de serviços, bar e produtos, ticket médio, recebido online x na barbearia, comparações em %), 2) clientes, 3) serviços, 4) barbeiros, 5) agendamentos, 6) estoque e bar, 7) mês acumulado e projeção, 8) previsão de hoje (no diário). Termine com uma análise curta e no máximo 3 recomendações práticas.',
+    '- Diferencie sempre faturamento realizado (concluído) de previsto (agendado). Nunca chame faturamento de lucro. Projeção é estimativa: diga isso.',
+    '- O que vier em `indisponivel` não existe no sistema: diga que não está disponível (em uma linha, no fim), nunca como zero. Não mostre seção vazia.',
+    '- Hipótese é hipótese: separe o que é fato (dado) do que é possível causa.',
+    '',
+    'Ações (marcar, cancelar, confirmar, concluir):',
+    '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
+    '- Consultas e análises não pedem confirmação.',
+    '- Cadastro e preço de serviço, produtos e estoque, despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
+    '',
+    'Proatividade:',
+    '- Quando os dados mostrarem uma oportunidade (muitos horários vagos, clientes sumidos, barbeiro ocioso, estoque acabando), diga o que está acontecendo, os números, o impacto possível em R$ (estimativa) e a ação recomendada. Ex.: horários vagos à tarde + clientes há mais de 30 dias sem voltar = sugira chamar esses clientes (a mensagem é a equipe que manda).',
+    '- Alertas: 🔴 urgente, 🟡 atenção, 🟢 informativo.',
     `Ferramentas: ${ferr.join(', ')}.`,
   ].join('\n');
+}
+
+/** Texto do relatorio automatico das 10h (diario; segunda junta o semanal; dia 1 junta o mensal). */
+export async function textoRelatorioAutomatico(tipos: TipoRelatorio[]) {
+  const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
+  const ferr = ferramentas();
+  const base = montarPrompt(ferr.map((f) => f.name)).replace('nunca calcule de cabeça):\n', `nunca calcule de cabeça):\n${calendario(cfg, hoje(), 21)}\n`);
+  const nomes: Record<TipoRelatorio, string> = { diario: 'diário (ontem + previsão de hoje)', semanal: 'semanal (semana passada)', mensal: 'mensal (mês passado)' };
+  const pedido = [
+    `Envio automático das 10h (o dono não pediu agora). Chame a ferramenta relatorio com tipo ${tipos.join(', depois ')} e escreva o relatório ${tipos.map((t) => nomes[t]).join(' + ')}.`,
+    tipos.length > 1 ? 'Junte tudo numa mensagem única e organizada, sem repetir a mesma informação.' : '',
+    'Comece com "Bom dia! ☀️" e o período. Use títulos curtos com emoji, linhas curtas e espaço entre os blocos. Termine com a análise e até 3 recomendações práticas.',
+  ].filter(Boolean).join(' ');
+  const r = await gerarResposta({ systemPrompt: base, historico: [{ role: 'user', content: pedido }], ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  if (!r.usos.some((u) => u.name === 'relatorio' && u.ok)) throw new Error('relatorio automatico sem dados do sistema');
+  return quebrar(formatoWhatsApp(r.texto));
 }
 
 /** Mensagem do dono (ja gravada na conversa canal 'assistente') -> respostas. */
