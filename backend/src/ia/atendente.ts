@@ -117,7 +117,10 @@ export function formatoWhatsApp(t: string) {
     .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/\s+—\s+/g, ', ')
-    .replace(/—/g, ',');
+    .replace(/—/g, ',')
+    // carinhas (😊🙂😄...) soam robo no WhatsApp da barbearia (pedido do Joao/SMG, 17/12/2026)
+    .replace(/[ \t]*[\u{1F600}-\u{1F64F}\u{263A}\u{1F917}\u{1F970}\u{1F929}\u{1F60D}]\uFE0F?/gu, '')
+    .replace(/[ \t]+$/gm, '');
 }
 // Frases de encerramento que o modelo insiste em usar mesmo proibidas (teste do SMG, 15/10/2026).
 const FRASES_PRONTAS = [

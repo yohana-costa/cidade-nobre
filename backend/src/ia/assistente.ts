@@ -381,7 +381,11 @@ export async function responderDono(conversaId: string) {
   const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
   const ferr = ferramentas();
   const base = montarPrompt(ferr.map((f) => f.name)).replace('nunca calcule de cabeça):\n', `nunca calcule de cabeça):\n${calendario(cfg, hoje(), 21)}\n`);
-  const r = await gerarResposta({ systemPrompt: base, historico: await historico(conversaId), ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  const comInfo = `${base}
+
+Informações da barbearia (endereço e horário de funcionamento; se o dono perguntar, responda direto com isto):
+${ag.informacoes}`;
+  const r = await gerarResposta({ systemPrompt: comInfo, historico: await historico(conversaId), ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
   const respostas = quebrar(formatoWhatsApp(r.texto));
   for (const [i, t] of respostas.entries()) {
     await prisma.mensagemConversa.create({ data: { conversaId, autor: 'IA', texto: t, ...(i === 0 && r.usos.length ? { ferramentas: r.usos as unknown as object } : {}) } });
