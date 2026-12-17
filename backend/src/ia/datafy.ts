@@ -59,6 +59,14 @@ export async function enviarTexto(l: Linha, para: string, texto: string): Promis
   return r.messages?.[0]?.id || null;
 }
 
+export async function enviarImagem(l: Linha, para: string, link: string, legenda?: string): Promise<string | null> {
+  const r = await chamar<{ messages?: { id?: string }[] }>(l.token, 'POST', `/v1/${encodeURIComponent(l.phoneNumberId)}/messages`, {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: para, type: 'image',
+    image: { link, ...(legenda ? { caption: legenda.slice(0, 1024) } : {}) },
+  });
+  return r.messages?.[0]?.id || null;
+}
+
 // marca como lida e (opcional) mostra "digitando..." ate a resposta sair (some sozinho em 25s)
 export async function marcarLida(l: Linha, wamid: string, digitando = false) {
   await chamar(l.token, 'POST', `/v1/${encodeURIComponent(l.phoneNumberId)}/messages`, {

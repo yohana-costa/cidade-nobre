@@ -5,6 +5,7 @@ import { apptInclude, apptView } from '../lib/base';
 import * as agenda from './agenda.service';
 import * as mp from './mercado-pago.service';
 import * as bar from './pedidos-bar.service';
+import crypto from 'crypto';
 
 /*
  * Agendamento pago pelo site.
@@ -43,6 +44,49 @@ export async function agendarComPagamento(body: unknown, clienteLogadoId: string
     console.error('[pagamento] falha ao criar a cobranca do agendamento', r.appt.id, e);
     throw falha(502, 'Não foi possível gerar o pagamento agora. Tente de novo em instantes.');
   }
+}
+
+/* ============ Pix do agendamento (atendente de IA no WhatsApp) ============ */
+// A imagem do QR Code fica em memoria por 2h com um endereco impossivel de adivinhar:
+// o WhatsApp baixa a imagem pelo link na hora do envio.
+const qrImagens = new Map<string, { png: Buffer; ate: number }>();
+export function imagemQr(chave: string) {
+  const q = qrImagens.get(chave);
+  if (!q || q.ate < Date.now()) { qrImagens.delete(chave); return null; }
+  return q.png;
+}
+function guardarQr(base64: string) {
+  for (const [k, v] of qrImagens) if (v.ate < Date.now()) qrImagens.delete(k);
+  const chave = crypto.randomBytes(18).toString('base64url');
+  qrImagens.set(chave, { png: Buffer.from(base64, 'base64'), ate: Date.now() + 2 * 3600 * 1000 });
+  return `${config.siteUrl}/api/pix-qr/${chave}.png`;
+}
+
+export async function pixDoAgendamento(id: string) {
+  const a = await prisma.agendamento.findUnique({ where: { id }, include: { cliente: true, itens: { orderBy: { ordem: 'asc' } } } });
+  if (!a) throw falha(404, 'Agendamento não encontrado.');
+  if (a.pagamentoStatus === 'pago') throw falha(409, 'Esse agendamento já está pago.');
+  if (a.pagamentoStatus !== 'pendente' || a.status === 'cancelado') throw falha(409, 'O prazo para pagar esse horário acabou. É preciso agendar de novo.');
+  const token = await mp.tokenDaLoja();
+  if (!token) throw falha(409, 'O pagamento online está desligado.');
+  // o Mercado Pago pede pelo menos 30 min de validade no Pix; pago depois do prazo, o horario volta se ainda estiver livre
+  const expira = new Date(Math.max(a.pagamentoExpiraEm?.getTime() || 0, Date.now() + 31 * 60000));
+  const fee = mp.taxaPlataforma(a.precoCentavos);
+  const [nome, ...resto] = a.cliente.nome.trim().split(/\s+/);
+  const r = await mp.criarPagamento(token, {
+    transaction_amount: a.precoCentavos / 100,
+    description: `Cidade Nobre: ${a.itens.map((i) => i.nome).join(' + ')} em ${a.data.split('-').reverse().join('/')} às ${a.hora}`.slice(0, 250),
+    payment_method_id: 'pix',
+    payer: { email: a.cliente.email || `cliente.agendamento@cidadenobre.com.br`, first_name: nome, last_name: resto.join(' ') || undefined },
+    external_reference: mp.referenciaDe(a.id),
+    notification_url: `${config.siteUrl}/api/webhook/mercado-pago`,
+    date_of_expiration: mp.dataMp(expira),
+    statement_descriptor: 'CIDADE NOBRE',
+    ...(fee > 0 ? { application_fee: fee } : {}),
+  }, `pix-ag-${a.id}-${Date.now()}`);
+  const qr = r.point_of_interaction?.transaction_data;
+  if (!qr?.qr_code) { console.error('[pagamento] Pix do agendamento sem QR Code', a.id, r.status, r.status_detail); throw falha(502, 'Não foi possível gerar o Pix agora.'); }
+  return { copiaECola: qr.qr_code, imagem: qr.qr_code_base64 ? guardarQr(qr.qr_code_base64) : null, valor: a.precoCentavos / 100 };
 }
 
 /* ============ aplicar o resultado de um pagamento ============ */

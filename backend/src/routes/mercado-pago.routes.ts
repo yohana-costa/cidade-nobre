@@ -29,4 +29,11 @@ router.post('/webhook/mercado-pago', (req, res) => {
 });
 router.get('/webhook/mercado-pago', (_req, res) => res.sendStatus(200));
 
+// QR Code do Pix que a IA manda no WhatsApp (endereco aleatorio, vale 2h)
+router.get('/pix-qr/:chave.png', (req, res) => {
+  const png = pagamentos.imagemQr(String(req.params.chave));
+  if (!png) return res.sendStatus(404);
+  res.set('Cache-Control', 'private, max-age=7200').type('png').send(png);
+});
+
 export default router;

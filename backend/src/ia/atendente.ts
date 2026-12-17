@@ -7,7 +7,7 @@ import { falha } from '../lib/erros';
 import { addDays, agoraMin, dow, fDM, hoje, tstr } from '../lib/datas';
 import { obterConfiguracao, Cfg } from '../services/configuracao.service';
 import { gerarResposta, MsgHistorico, Uso } from './cliente-openai';
-import { criarFerramentas, Contexto, DIAS, variantesTelefone } from './ferramentas';
+import { criarFerramentas, Anexo, Contexto, DIAS, variantesTelefone } from './ferramentas';
 import { PADROES, PROMPT_MASTER } from './padroes';
 
 export const ENDERECO_PADRAO = 'Endereço: Rua Coelho Lisboa, 551, Tatuapé, São Paulo (SP).';
@@ -67,7 +67,7 @@ const REGRAS = `# Regras do sistema (obrigatórias, valem acima de tudo)
 7. Use o calendário abaixo para transformar "amanhã", "sábado", "dia 12" em data. Nunca calcule por conta própria. Dia FECHADO: diga que a barbearia não abre e ofereça o próximo dia aberto.
 8. Para agendar precisa: serviço, dia, horário (livre na consulta) e o nome do cliente (só se ele não tiver cadastro). Barbeiro é opcional ("qualquer um" se ele não tiver preferência). Pergunte uma coisa por vez, só o que falta.
 9. Nunca confirme agendamento, remarcação ou cancelamento sem a ferramenta devolver ok: true. Se devolver erro, explique com naturalidade e ofereça outra opção.
-10. Depois de \`criar_agendamento\`: confirme serviço, barbeiro, dia (dd/mm) e hora. Se vier \`linkPagamento\`, mande o link (URL pura) e diga que o horário fica reservado pelo prazo informado e só é confirmado depois do pagamento.
+10. Depois de \`criar_agendamento\`: numa mensagem só, diga serviço, barbeiro, dia (dd/mm), hora e valor. Se vier \`pagamento: 'pendente'\`, diga que o horário está *reservado* (não "agendado" nem "confirmado") pelo prazo informado e pergunte se ele prefere pagar no Pix ou no cartão. Com a resposta, use \`pagar_agendamento\`. Pix: o QR Code e o copia e cola saem sozinhos depois da sua mensagem, nunca escreva o código. Cartão: mande o link (URL pura). Só diga "confirmado" quando o pagamento já tiver caído.
 11. Remarcar ou cancelar: use \`meus_agendamentos\`, diga de qual horário está falando (serviço, dia e hora) e só execute depois de o cliente confirmar. Horário já pago: remarcar pode; cancelar ou trocar serviço, chame a equipe.
 12. "O mesmo barbeiro da última vez": só se \`meus_agendamentos\` mostrar o último atendimento.
 ## Formato WhatsApp
@@ -100,7 +100,7 @@ function montarPrompt(o: { ag: Awaited<ReturnType<typeof configEfetiva>>; cfg: C
         : 'Cliente ainda sem cadastro. Só pergunte o nome quando for agendar.',
     `Site da barbearia (agendar sozinho, Clube de pontos, produtos): ${config.siteUrl} . Mande só se o cliente pedir ou preferir agendar sozinho.`,
     o.cfg.payOnline
-      ? `Pagamento do agendamento: online na hora (Pix ou cartão) pelo link que \`criar_agendamento\` devolve; o horário fica reservado por ${config.mercadoPago.prazoPagamentoMin} minutos aguardando o pagamento.`
+      ? `Pagamento do agendamento: online na hora (Pix ou cartão) (o cliente escolhe Pix ou cartão depois da reserva); o horário fica reservado por ${config.mercadoPago.prazoPagamentoMin} minutos aguardando o pagamento.`
       : 'Pagamento do agendamento: na barbearia, no dia do atendimento.',
     '',
     '## Informações do negócio (configuradas pela barbearia)',
@@ -188,7 +188,7 @@ export function telefoneLocal(t: string) {
   return d;
 }
 
-export interface Resultado { respostas: string[]; escalonada: boolean; pausada: boolean; usos: Uso[]; conversaId: string }
+export interface Resultado { respostas: string[]; anexos?: Anexo[]; escalonada: boolean; pausada: boolean; usos: Uso[]; conversaId: string }
 
 /*
  * Mensagem do cliente -> respostas da IA.
@@ -263,6 +263,13 @@ async function processar(telefone: string, texto: string, canal: 'whatsapp' | 't
   for (const [i, t] of respostas.entries()) {
     await prisma.mensagemConversa.create({ data: { conversaId: conversa.id, autor: 'IA', texto: t, ...(i === 0 && r.usos.length ? { ferramentas: r.usos as unknown as object } : {}) } });
   }
+  // QR Code e copia e cola do Pix: vao como estao, sem passar pelo modelo
+  const anexos = ctx.escalonou ? [] : ctx.anexos || [];
+  for (const x of anexos) {
+    await prisma.mensagemConversa.create({ data: { conversaId: conversa.id, autor: 'IA', texto: x.tipo === 'imagem' ? `[QR Code do Pix] ${x.url}` : x.texto } });
+  }
   await prisma.conversa.update({ where: { id: conversa.id }, data: { ultimaMensagemEm: new Date() } });
-  return { respostas, escalonada: ctx.escalonou, pausada: false, usos: r.usos, conversaId: conversa.id };
+  // chat de teste da gestao so mostra texto: o anexo entra como mensagem
+  if (canal === 'teste') respostas = [...respostas, ...anexos.map((x) => (x.tipo === 'imagem' ? `[QR Code do Pix] ${x.url}` : x.texto))];
+  return { respostas, anexos: canal === 'teste' ? [] : anexos, escalonada: ctx.escalonou, pausada: false, usos: r.usos, conversaId: conversa.id };
 }

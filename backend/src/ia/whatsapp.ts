@@ -143,10 +143,17 @@ async function responder(telefone: string, para: string, wamid: string | null, n
   if (wamid) await datafy.marcarLida(l, wamid, !pausada).catch(() => undefined);
   if (pausada) return;
   const r = await receberMensagem({ telefone, texto: '(mensagens do WhatsApp)', canal: 'whatsapp', nomeContato: nome, jaSalva: true });
-  for (const [i, t] of r.respostas.entries()) {
+  const envios = [
+    ...r.respostas.map((t) => () => datafy.enviarTexto(l, para, t)),
+    ...(r.anexos || []).map((x) => () => (x.tipo === 'imagem'
+      // sem a imagem o copia e cola ainda resolve: falha aqui nao interrompe o resto
+      ? datafy.enviarImagem(l, para, x.url, x.legenda).catch((e) => { console.error('[whatsapp] QR Code do Pix nao foi', e instanceof Error ? e.message : e); return null; })
+      : datafy.enviarTexto(l, para, x.texto))),
+  ];
+  for (const [i, enviar] of envios.entries()) {
     if (i > 0) await dormir(PAUSA_BALOES_MS);
     try {
-      await datafy.enviarTexto(l, para, t);
+      await enviar();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error('[whatsapp] envio falhou', msg);

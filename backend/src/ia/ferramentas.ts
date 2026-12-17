@@ -22,7 +22,10 @@ export interface Contexto {
   cfg: Cfg;
   escalonou: boolean;
   motivoEscalonamento: string | null;
+  // mensagens que o sistema manda depois do texto da IA, sem passar pelo modelo (QR do Pix, copia e cola)
+  anexos?: Anexo[];
 }
+export type Anexo = { tipo: 'imagem'; url: string; legenda?: string } | { tipo: 'texto'; texto: string };
 
 // Celular chega com ou sem o 9 depois do DDD: procura o cadastro pelos dois jeitos.
 export function variantesTelefone(tel: string) {
@@ -236,14 +239,48 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
           hora: a.time,
           valor: brl(a.price),
           ...(pag
-            ? { pagamento: 'pendente', linkPagamento: a.payment!.link, prazoMinutos: config.mercadoPago.prazoPagamentoMin, instrucao: `O horário fica reservado por ${config.mercadoPago.prazoPagamentoMin} minutos e só é confirmado depois do pagamento (Pix ou cartão) pelo link. Mande o link.` }
+            ? { agendamento_id: a.id, pagamento: 'pendente', prazoMinutos: config.mercadoPago.prazoPagamentoMin, instrucao: `O horário fica RESERVADO por ${config.mercadoPago.prazoPagamentoMin} minutos e só é confirmado depois do pagamento. Não mande link ainda: pergunte se ele prefere pagar no Pix ou no cartão de crédito e, com a resposta, use pagar_agendamento.` }
             : { pagamento: 'na barbearia', instrucao: 'Agendamento confirmado; o pagamento é feito na barbearia.' }),
         };
       },
     },
     {
+      name: 'pagar_agendamento',
+      description:
+        'Gera o pagamento de um agendamento reservado (aguardando pagamento) na forma que o cliente escolheu. Pix: o sistema já manda o QR Code e o código copia e cola logo depois da sua mensagem. ' +
+        'Cartão: devolve o link do Mercado Pago para você mandar.',
+      schema: z.object({
+        forma: z.enum(['pix', 'cartao']).describe('pix ou cartao (cartão de crédito ou débito)'),
+        agendamento_id: z.string().optional().describe('Id do agendamento; vazio = o último reservado deste cliente'),
+      }),
+      handler: async (inp) => {
+        const c = await clienteAtual();
+        if (!c) return { ok: false, error: 'Este cliente não tem agendamento aguardando pagamento.' };
+        const a = await prisma.agendamento.findFirst({
+          where: { clienteId: c.id, pagamentoStatus: 'pendente', status: { not: 'cancelado' }, ...(inp.agendamento_id ? { id: inp.agendamento_id } : {}) },
+          orderBy: { criadoEm: 'desc' },
+        });
+        if (!a) return { ok: false, error: 'Nenhum agendamento aguardando pagamento (pode já estar pago ou o prazo acabou).' };
+        if (inp.forma === 'cartao') {
+          if (!a.pagamentoLink) return { ok: false, error: 'Sem link de cartão para este agendamento; chame a equipe.' };
+          return { ok: true, forma: 'cartão', link: a.pagamentoLink, instrucao: 'Mande o link (URL pura) e diga que é só pagar por ele; a confirmação chega sozinha.' };
+        }
+        try {
+          const pix = await pagamentos.pixDoAgendamento(a.id);
+          ctx.anexos = [
+            ...(pix.imagem ? [{ tipo: 'imagem' as const, url: pix.imagem, legenda: `Pix de ${brl(pix.valor)}` }] : []),
+            { tipo: 'texto', texto: pix.copiaECola },
+          ];
+          return { ok: true, forma: 'pix', valor: brl(pix.valor), instrucao: 'O QR Code e o código copia e cola vão logo depois da sua mensagem, NÃO escreva o código. Diga numa frase curta que está mandando o Pix (pode pagar pelo QR ou copiar o código) e que a confirmação chega sozinha quando o pagamento cair.' };
+        } catch (e) {
+          console.error('[ia] Pix do agendamento falhou', a.id, e);
+          return { ok: false, error: 'Não consegui gerar o Pix agora. Ofereça o pagamento no cartão (pagar_agendamento com forma cartao).' };
+        }
+      },
+    },
+    {
       name: 'meus_agendamentos',
-      description: 'Agendamentos futuros do cliente deste WhatsApp (com link de pagamento se estiver pendente) e os últimos atendimentos (com qual barbeiro). Use para confirmar, remarcar, cancelar ou "o mesmo barbeiro da última vez".',
+      description: 'Agendamentos futuros do cliente deste WhatsApp (diz se está aguardando pagamento) e os últimos atendimentos (com qual barbeiro). Use para confirmar, remarcar, cancelar ou "o mesmo barbeiro da última vez".',
       schema: z.object({}),
       handler: async () => {
         const c = await clienteAtual();
@@ -259,7 +296,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
           cliente: c.nome,
           futuros: fut.map((a) => ({
             id: a.id, data: dataBr(a.data), dataIso: a.data, hora: a.hora, servicos: a.itens.map((i) => i.nome), barbeiro: nomes.get(a.profissionalId), valor: brl(reais(a.precoCentavos)),
-            pagamento: a.pagamentoStatus === 'pendente' ? { situacao: 'aguardando pagamento', link: a.pagamentoLink } : a.pagamentoStatus === 'pago' ? 'pago' : 'na barbearia',
+            pagamento: a.pagamentoStatus === 'pendente' ? 'aguardando pagamento (use pagar_agendamento)' : a.pagamentoStatus === 'pago' ? 'pago' : 'na barbearia',
           })),
           ultimos: ult.map((a) => ({ data: fDM(a.data), servicos: a.itens.map((i) => i.nome), barbeiro: nomes.get(a.profissionalId) })),
         };
