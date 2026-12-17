@@ -7,6 +7,8 @@ import { addDays, diffDays, dow, fDM, hoje, agoraMin, tstr, DATA_RE, HORA_RE } f
 import { obterConfiguracao } from '../services/configuracao.service';
 import * as agenda from '../services/agenda.service';
 import * as catalogo from '../services/catalogo.service';
+import * as estoqueSvc from '../services/estoque.service';
+import { atualizarClienteEquipe, gerarCodigoCliente } from '../services/clientes.service';
 import { Ferramenta, gerarResposta } from './cliente-openai';
 import { brl, DIAS, semAcento, variantesTelefone } from './ferramentas';
 import { calendario, configEfetiva, formatoWhatsApp, historico, quebrar } from './atendente';
@@ -129,6 +131,107 @@ async function servicoPorNome(v: unknown) {
 
 function ferramentas(): Ferramenta[] {
   return [
+    {
+      name: 'cadastrar_cliente',
+      description: 'Cadastra um cliente novo (nome e, se tiver, telefone com DDD e e-mail). Primeiro SEM confirmado para mostrar o resumo; com o sim, de novo com confirmado=true.',
+      schema: z.object({ nome: z.string().min(3), telefone: z.string().optional(), email: z.string().optional(), confirmado: z.boolean().optional() }),
+      handler: async (inp) => {
+        const tel = String(inp.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+        if (tel && !/^\d{10,11}$/.test(tel)) return { ok: false, error: 'Telefone inválido: precisa do DDD (10 ou 11 dígitos).' };
+        if (tel) {
+          const ja = await prisma.cliente.findFirst({ where: { telefone: { in: variantesTelefone(tel) } } });
+          if (ja) return { ok: false, error: `Esse telefone já é do cliente ${ja.nome}.` };
+        }
+        const resumo = { cliente: String(inp.nome).trim(), telefone: tel ? fone(tel) : 'sem telefone', email: inp.email || 'sem e-mail' };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo, instrucao: 'Mostre o resumo e pergunte se pode cadastrar. Só com o sim chame de novo com confirmado=true.' };
+        const c = await prisma.cliente.create({ data: { nome: String(inp.nome).trim(), telefone: tel || null, email: inp.email ? String(inp.email).trim() : null, codigo: await gerarCodigoCliente(prisma) } });
+        return { ok: true, cadastrado: { ...resumo, cliente: c.nome } };
+      },
+    },
+    {
+      name: 'alterar_cliente',
+      description: 'Corrige nome, telefone ou e-mail de um cliente (ache pelo nome ou telefone). Primeiro SEM confirmado (antes e depois); com o sim, confirmado=true.',
+      schema: z.object({ cliente: z.string().min(2), novo_nome: z.string().min(3).optional(), novo_telefone: z.string().optional(), novo_email: z.string().optional(), confirmado: z.boolean().optional() }),
+      handler: async (inp) => {
+        const q = String(inp.cliente).trim();
+        const dig = q.replace(/\D/g, '');
+        const achados = dig.length >= 8
+          ? await prisma.cliente.findMany({ where: { telefone: { contains: dig.slice(-8) } }, take: 5 })
+          : (await prisma.cliente.findMany({ take: 5000 })).filter((c) => semAcento(c.nome).includes(semAcento(q))).slice(0, 6);
+        if (!achados.length) return { ok: false, error: `Não achei o cliente "${q}".` };
+        if (achados.length > 1) return { ok: false, error: 'Achei mais de um. Pergunte qual (nome completo ou telefone).', opcoes: achados.map((c) => `${c.nome} ${fone(c.telefone)}`) };
+        const c = achados[0];
+        const tel = inp.novo_telefone ? String(inp.novo_telefone).replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '') : c.telefone;
+        if (!tel) return { ok: false, error: 'Esse cliente não tem telefone: peça o telefone com DDD para salvar a alteração.' };
+        const antes = { nome: c.nome, telefone: fone(c.telefone), email: c.email || 'sem e-mail' };
+        const depois = { nome: inp.novo_nome ? String(inp.novo_nome).trim() : c.nome, telefone: fone(tel), email: inp.novo_email !== undefined ? String(inp.novo_email).trim() || 'sem e-mail' : antes.email };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Mostre o antes e o depois e pergunte se pode alterar. Só com o sim chame de novo com confirmado=true.' };
+        try {
+          await atualizarClienteEquipe(c.id, { name: depois.nome, phone: tel, email: depois.email === 'sem e-mail' ? '' : depois.email });
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+        return { ok: true, alterado: depois };
+      },
+    },
+    {
+      name: 'cadastrar_produto',
+      description: 'Cadastra um produto novo para vender (nome, preço de venda, quantidade em estoque, custo e onde aparece: barbearia, casa ou celular). Primeiro SEM confirmado; com o sim, confirmado=true.',
+      schema: z.object({
+        nome: z.string().min(2), preco: z.number().min(0).describe('Preço de venda em reais'), quantidade: z.number().int().min(0).optional(),
+        custo: z.number().min(0).optional(), onde: z.enum(['barbearia', 'casa', 'celular']).optional().describe('padrão: barbearia'), confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const resumo = { produto: String(inp.nome).trim(), preco: brl(Number(inp.preco)), quantidade: Number(inp.quantidade || 0), custo: inp.custo !== undefined ? brl(Number(inp.custo)) : 'não informado', vitrine: inp.onde || 'barbearia' };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo, instrucao: 'Mostre o resumo e pergunte se pode cadastrar. Só com o sim chame de novo com confirmado=true.' };
+        try {
+          await estoqueSvc.criarProduto({ name: resumo.produto, price: Number(inp.preco), cost: Number(inp.custo || 0), qty: resumo.quantidade, shelf: resumo.vitrine }, undefined as unknown as string);
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+        return { ok: true, cadastrado: resumo };
+      },
+    },
+    {
+      name: 'alterar_produto',
+      description: 'Muda um produto: preço, custo, nome, entrada de mercadoria (soma ao estoque), contagem (acerta o estoque para o número contado), venda no balcão (baixa no estoque) ou desativar. Primeiro SEM confirmado; com o sim, confirmado=true.',
+      schema: z.object({
+        produto: z.string().min(2), novo_preco: z.number().min(0).optional(), novo_custo: z.number().min(0).optional(), novo_nome: z.string().min(2).optional(),
+        entrada: z.number().int().min(1).optional().describe('Unidades que chegaram'), contagem: z.number().int().min(0).optional().describe('Quantidade contada na prateleira'),
+        venda: z.number().int().min(1).optional().describe('Unidades vendidas no balcão'), desativar: z.boolean().optional(), confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const alvo = semAcento(inp.produto);
+        const ps = (await prisma.produto.findMany({ where: { ativo: true } })).filter((p) => semAcento(p.nome).includes(alvo));
+        const p = ps.find((x) => semAcento(x.nome) === alvo) || (ps.length === 1 ? ps[0] : null);
+        if (!p) return { ok: false, error: ps.length ? 'Achei mais de um produto. Pergunte qual.' : `Não achei o produto "${inp.produto}".`, opcoes: ps.slice(0, 8).map((x) => x.nome) };
+        const antes = { produto: p.nome, preco: brl(reais(p.precoCentavos)), custo: brl(reais(p.custoCentavos)), estoque: p.quantidade };
+        const depois = {
+          produto: inp.novo_nome ? String(inp.novo_nome) : p.nome,
+          preco: inp.novo_preco !== undefined ? brl(Number(inp.novo_preco)) : antes.preco,
+          custo: inp.novo_custo !== undefined ? brl(Number(inp.novo_custo)) : antes.custo,
+          estoque: inp.contagem !== undefined ? Number(inp.contagem) : p.quantidade + Number(inp.entrada || 0) - Number(inp.venda || 0),
+          ...(inp.desativar ? { situacao: 'desativado (sai da lista, histórico fica)' } : {}),
+        };
+        if (depois.estoque < 0) return { ok: false, error: `Estoque insuficiente: há ${p.quantidade}.` };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Mostre o antes e o depois e pergunte se pode. Só com o sim chame de novo com confirmado=true.' };
+        try {
+          if (inp.desativar) await estoqueSvc.removerProduto(p.id);
+          else {
+            if (inp.novo_nome || inp.novo_preco !== undefined || inp.novo_custo !== undefined) {
+              await estoqueSvc.atualizarProduto(p.id, { ...(inp.novo_nome ? { name: String(inp.novo_nome) } : {}), ...(inp.novo_preco !== undefined ? { price: Number(inp.novo_preco) } : {}), ...(inp.novo_custo !== undefined ? { cost: Number(inp.novo_custo) } : {}) });
+            }
+            const sem = undefined as unknown as string;
+            if (inp.entrada) await estoqueSvc.movimentar(p.id, { type: 'entrada', qty: Number(inp.entrada), reason: 'Entrada pelo assistente do WhatsApp' }, sem);
+            if (inp.venda) await estoqueSvc.movimentar(p.id, { type: 'venda', qty: Number(inp.venda), reason: 'Venda registrada pelo assistente do WhatsApp' }, sem);
+            if (inp.contagem !== undefined && Number(inp.contagem) !== p.quantidade) await estoqueSvc.movimentar(p.id, { type: 'ajuste', count: Number(inp.contagem), reason: 'Contagem pelo assistente do WhatsApp' }, sem);
+          }
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+        return { ok: true, alterado: depois };
+      },
+    },
     {
       name: 'servicos_e_barbeiros',
       description: 'Lista os serviços (preço, duração, se aparece no site e quem faz) e os barbeiros ativos (folgas e serviços). Use antes de alterar e para "quanto está o corte", "quem faz barba".',
@@ -468,7 +571,7 @@ function montarPrompt(ferr: string[]) {
     'Regras:',
     '- Use apenas o que as ferramentas devolverem NESTA resposta. Nunca invente número, nome, horário ou valor. Toda pergunta sobre dados exige chamar a ferramenta, mesmo que algo parecido já tenha sido respondido.',
     '- Nunca diga que marcou, cancelou, confirmou ou concluiu sem a ferramenta devolver ok NESTA resposta. Ações sempre em dois passos: primeiro mostre o resumo, depois do sim execute com confirmado=true.',
-    '- Por aqui dá para mudar serviços (preço, duração, nome, aparecer no site, quem faz) e barbeiros (cadastrar, renomear, folgas, serviços, desativar), sempre com confirmação. Mensagens para clientes, campanhas, produtos e estoque, horário da barbearia e configurações não são feitos por aqui: diga que isso é na gestão do site.',
+    '- Por aqui dá para mudar serviços (preço, duração, nome, aparecer no site, quem faz) e barbeiros (cadastrar, renomear, folgas, serviços, desativar), sempre com confirmação. Também cadastra e corrige clientes, cadastra produtos e registra entrada, venda, contagem e preço de produto. Mensagens para clientes, campanhas, despesas, horário da barbearia e configurações não são feitos por aqui: diga que isso é na gestão do site.',
     '- Respostas curtas e diretas, no estilo WhatsApp, com listas quando ajudar. Valores em R$. Datas dd/mm. Negrito com UM asterisco. Sem "posso ajudar em mais alguma coisa?".',
     '- Ao falar de faturamento, compare com o período anterior quando vier na ferramenta e destaque o que chama atenção (queda, barbeiro que mais faturou).',
     '- Se uma ferramenta der erro, explique em linguagem simples e pergunte o que falta. Nunca mostre ids nem termos técnicos.',
@@ -489,7 +592,7 @@ function montarPrompt(ferr: string[]) {
     'Ações (marcar, cancelar, confirmar, concluir):',
     '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
     '- Consultas e análises não pedem confirmação.',
-    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Produtos e estoque, despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
+    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento: `criar_agendamento` e depois `mudar_agendamento` com acao concluir (dar baixa). Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
     '',
     'Proatividade:',
     '- Quando os dados mostrarem uma oportunidade (muitos horários vagos, clientes sumidos, barbeiro ocioso, estoque acabando), diga o que está acontecendo, os números, o impacto possível em R$ (estimativa) e a ação recomendada. Ex.: horários vagos à tarde + clientes há mais de 30 dias sem voltar = sugira chamar esses clientes (a mensagem é a equipe que manda).',
