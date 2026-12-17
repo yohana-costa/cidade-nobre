@@ -31,7 +31,7 @@ export async function configEfetiva() {
 
 /* ============ contexto de data (licoes do SMG Agendamentos) ============ */
 // Calendario pronto: sem ele o modelo erra "sexta" -> data. Dia fechado vem marcado.
-function calendario(cfg: Cfg, T: string, n = 14) {
+export function calendario(cfg: Cfg, T: string, n = 14) {
   return Array.from({ length: n }, (_, i) => {
     const d = addDays(T, i);
     const rot = i === 0 ? ' (hoje)' : i === 1 ? ' (amanhã)' : '';
@@ -111,7 +111,7 @@ function montarPrompt(o: { ag: Awaited<ReturnType<typeof configEfetiva>>; cfg: C
 }
 
 /* ============ pos-processamento (formato WhatsApp) ============ */
-function formatoWhatsApp(t: string) {
+export function formatoWhatsApp(t: string) {
   return String(t || '')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, r: string, url: string) => (r.trim() === url ? url : `${r.trim()}: ${url}`))
     .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
@@ -143,14 +143,14 @@ function limparFrasesProntas(t: string) {
     .trim();
 }
 // No maximo 4 baloes; o que passar vai junto no ultimo (cortar sumia com o link do final).
-function quebrar(t: string) {
+export function quebrar(t: string) {
   const partes = t.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   return partes.length <= 4 ? partes : [...partes.slice(0, 3), partes.slice(3).join('\n\n')];
 }
 
 /* ============ historico ============ */
 const NOVO_ATENDIMENTO_MS = 12 * 3600 * 1000; // mais de 12h sem mensagem = outro atendimento
-async function historico(conversaId: string): Promise<MsgHistorico[]> {
+export async function historico(conversaId: string): Promise<MsgHistorico[]> {
   const msgs = (await prisma.mensagemConversa.findMany({ where: { conversaId }, orderBy: { criadoEm: 'desc' }, take: 30 })).reverse();
   const out: MsgHistorico[] = [];
   msgs.forEach((m, i) => {

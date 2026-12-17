@@ -1,0 +1,340 @@
+// Assistente pessoal do dono no WhatsApp (o "Agente de Gestao" do SMG Agendamentos, adaptado).
+// Os numeros do dono (gestao > Atendente IA) falam com ele em vez do atendente de clientes.
+// Consulta agenda, faturamento, clientes, estoque e pagamentos e faz acoes da agenda com confirmacao.
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { addDays, diffDays, dow, fDM, hoje, agoraMin, tstr, DATA_RE, HORA_RE } from '../lib/datas';
+import { obterConfiguracao } from '../services/configuracao.service';
+import * as agenda from '../services/agenda.service';
+import { Ferramenta, gerarResposta } from './cliente-openai';
+import { brl, DIAS, semAcento, variantesTelefone } from './ferramentas';
+import { calendario, configEfetiva, formatoWhatsApp, historico, quebrar } from './atendente';
+
+const reais = (c: number) => c / 100;
+const dataBr = (iso: string) => `${DIAS[dow(iso)]}, ${fDM(iso)}`;
+const fone = (t: string | null) => (t ? t.replace(/^(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3') : 'sem telefone');
+const STATUS: Record<string, string> = { agendado: 'agendado', confirmado: 'confirmado', concluido: 'concluído', cancelado: 'cancelado' };
+const PAG: Record<string, string> = { pendente: 'aguardando pagamento online', pago: 'pago online', expirado: 'pagamento expirou', nao_exigido: 'paga na barbearia', cancelado: 'cobrança cancelada', estornado: 'estornado' };
+
+export function ehDono(numeros: string[], telefone: string) {
+  const v = variantesTelefone(telefone);
+  return numeros.some((n) => v.includes(n));
+}
+
+async function idsDeServicos(lista: unknown) {
+  const nomes = (Array.isArray(lista) ? lista : [lista]).map(String).filter(Boolean);
+  const servicos = await prisma.servico.findMany({ where: { ativo: true }, select: { id: true, nome: true } });
+  const ids: string[] = [], naoAchados: string[] = [];
+  for (const v of nomes) {
+    const alvo = semAcento(v);
+    const a = servicos.find((x) => x.id === v) || servicos.find((x) => semAcento(x.nome) === alvo) || servicos.find((x) => semAcento(x.nome).includes(alvo) || alvo.includes(semAcento(x.nome)));
+    if (a) ids.push(a.id); else naoAchados.push(v);
+  }
+  return { ids: [...new Set(ids)], naoAchados, nomes: servicos };
+}
+async function pro(v: unknown) {
+  const s = semAcento(v);
+  if (!s) return null;
+  const pros = await prisma.profissional.findMany({ where: { ativo: true }, select: { id: true, nome: true } });
+  return pros.find((x) => x.id === v) || pros.find((x) => semAcento(x.nome) === s) || pros.find((x) => semAcento(x.nome).includes(s)) || null;
+}
+// periodo em datas AAAA-MM-DD: hoje, ontem, semana (7 dias), mes (do dia 1 ate hoje), mes_passado
+function periodo(p: string | undefined, de?: string, ate?: string) {
+  const T = hoje();
+  if (de && DATA_RE.test(de)) return { de, ate: ate && DATA_RE.test(ate) ? ate : de, rotulo: `${fDM(de)} a ${fDM(ate && DATA_RE.test(ate) ? ate : de)}` };
+  switch (p) {
+    case 'ontem': return { de: addDays(T, -1), ate: addDays(T, -1), rotulo: 'ontem' };
+    case 'semana': return { de: addDays(T, -6), ate: T, rotulo: 'últimos 7 dias' };
+    case 'mes': return { de: T.slice(0, 8) + '01', ate: T, rotulo: 'este mês' };
+    case 'mes_passado': {
+      const fim = addDays(T.slice(0, 8) + '01', -1);
+      return { de: fim.slice(0, 8) + '01', ate: fim, rotulo: 'mês passado' };
+    }
+    default: return { de: T, ate: T, rotulo: 'hoje' };
+  }
+}
+async function numeros(de: string, ate: string) {
+  const ags = await prisma.agendamento.findMany({
+    where: { data: { gte: de, lte: ate }, status: { not: 'cancelado' } },
+    select: { status: true, precoCentavos: true, descontoCentavos: true, profissional: { select: { nome: true } }, itens: { select: { nome: true } } },
+  });
+  const feitos = ags.filter((a) => a.status === 'concluido');
+  const total = feitos.reduce((s, a) => s + a.precoCentavos - a.descontoCentavos, 0);
+  const porBarbeiro = new Map<string, { atendimentos: number; total: number }>();
+  for (const a of feitos) {
+    const b = porBarbeiro.get(a.profissional.nome) || { atendimentos: 0, total: 0 };
+    b.atendimentos++; b.total += a.precoCentavos - a.descontoCentavos;
+    porBarbeiro.set(a.profissional.nome, b);
+  }
+  const servicos = new Map<string, number>();
+  for (const a of feitos) for (const i of a.itens) servicos.set(i.nome, (servicos.get(i.nome) || 0) + 1);
+  const [i0, i1] = [new Date(`${de}T03:00:00Z`), new Date(`${addDays(ate, 1)}T03:00:00Z`)];
+  const bar = await prisma.pedidoBar.findMany({ where: { criadoEm: { gte: i0, lt: i1 }, status: { not: 'cancelado' } }, select: { totalCentavos: true } });
+  return {
+    atendimentosConcluidos: feitos.length,
+    aindaNaoConcluidos: ags.length - feitos.length,
+    faturamentoServicos: total,
+    ticketMedio: feitos.length ? Math.round(total / feitos.length) : 0,
+    porBarbeiro: [...porBarbeiro].sort((a, b) => b[1].total - a[1].total).map(([nome, b]) => ({ barbeiro: nome, atendimentos: b.atendimentos, total: brl(reais(b.total)) })),
+    servicosMaisFeitos: [...servicos].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nome, n]) => `${nome} (${n})`),
+    pedidosBar: bar.length,
+    faturamentoBar: bar.reduce((s, p) => s + p.totalCentavos, 0),
+  };
+}
+// acha o agendamento pelo id ou por cliente + data (+ hora); mais de um = pede para escolher
+async function acharAgendamento(inp: { agendamento_id?: string; cliente?: string; data?: string; hora?: string }) {
+  const include = { cliente: { select: { nome: true, telefone: true } }, profissional: { select: { nome: true } }, itens: { select: { nome: true } } } as const;
+  if (inp.agendamento_id) {
+    const a = await prisma.agendamento.findUnique({ where: { id: inp.agendamento_id }, include });
+    if (a) return { a };
+  }
+  if (!inp.cliente) return { erro: 'Diga de qual cliente (e o dia) é o atendimento.' };
+  const alvo = semAcento(inp.cliente);
+  const lista = (await prisma.agendamento.findMany({
+    where: { data: inp.data && DATA_RE.test(inp.data) ? inp.data : { gte: addDays(hoje(), -1) }, status: { not: 'cancelado' }, ...(inp.hora && HORA_RE.test(inp.hora) ? { hora: inp.hora } : {}) },
+    include, orderBy: [{ data: 'asc' }, { hora: 'asc' }], take: 300,
+  })).filter((a) => semAcento(a.cliente.nome).includes(alvo));
+  if (!lista.length) return { erro: `Não achei agendamento de "${inp.cliente}"${inp.data ? ` em ${fDM(inp.data)}` : ''}.` };
+  if (lista.length > 1) return { erro: 'Achei mais de um. Pergunte qual.', opcoes: lista.slice(0, 6).map(resumo) };
+  return { a: lista[0] };
+}
+type AgComTudo = { id: string; data: string; hora: string; status: string; pagamentoStatus: string; precoCentavos: number; descontoCentavos: number; origem: string; cliente: { nome: string; telefone: string | null }; profissional: { nome: string }; itens: { nome: string }[] };
+const resumo = (a: AgComTudo) => ({
+  agendamento_id: a.id, dia: dataBr(a.data), hora: a.hora, cliente: a.cliente.nome, telefone: fone(a.cliente.telefone),
+  servicos: a.itens.map((i) => i.nome).join(' + '), barbeiro: a.profissional.nome, status: STATUS[a.status] || a.status,
+  pagamento: PAG[a.pagamentoStatus] || a.pagamentoStatus, valor: brl(reais(a.precoCentavos - a.descontoCentavos)),
+});
+
+function ferramentas(): Ferramenta[] {
+  return [
+    {
+      name: 'agenda',
+      description: 'Agendamentos de um dia (padrão hoje), de todos os barbeiros ou de um. Use para "como está a agenda", "quem vem hoje", "agenda do Carioca amanhã".',
+      schema: z.object({ data: z.string().optional().describe('AAAA-MM-DD'), barbeiro: z.string().optional() }),
+      handler: async (inp) => {
+        const data = DATA_RE.test(String(inp.data || '')) ? String(inp.data) : hoje();
+        const p = inp.barbeiro ? await pro(inp.barbeiro) : null;
+        if (inp.barbeiro && !p) return { ok: false, error: 'Barbeiro não encontrado.' };
+        const ags = await prisma.agendamento.findMany({
+          where: { data, status: { not: 'cancelado' }, ...(p ? { profissionalId: p.id } : {}) },
+          include: { cliente: { select: { nome: true, telefone: true } }, profissional: { select: { nome: true } }, itens: { select: { nome: true } } },
+          orderBy: { hora: 'asc' },
+        });
+        const cancelados = await prisma.agendamento.count({ where: { data, status: 'cancelado', ...(p ? { profissionalId: p.id } : {}) } });
+        return { ok: true, dia: dataBr(data), total: ags.length, previsto: brl(reais(ags.reduce((s, a) => s + a.precoCentavos - a.descontoCentavos, 0))), cancelados, agendamentos: ags.map(resumo) };
+      },
+    },
+    {
+      name: 'horarios_livres',
+      description: 'Horários vagos num dia (para encaixe ou para saber o quanto a agenda está cheia). Serviço padrão: corte.',
+      schema: z.object({ data: z.string().describe('AAAA-MM-DD'), servico: z.string().optional(), barbeiro: z.string().optional() }),
+      handler: async (inp) => {
+        const data = String(inp.data || '');
+        if (!DATA_RE.test(data)) return { ok: false, error: 'Data inválida.' };
+        const s = await idsDeServicos(inp.servico || 'Corte masculino');
+        if (!s.ids.length) return { ok: false, error: `Serviço não encontrado: ${s.naoAchados.join(', ')}.` };
+        const p = inp.barbeiro ? await pro(inp.barbeiro) : null;
+        if (inp.barbeiro && !p) return { ok: false, error: 'Barbeiro não encontrado.' };
+        const d = await agenda.horariosDoDia(s.ids, p ? p.id : 'any', data);
+        if (d.closed) return { ok: true, dia: dataBr(data), fechado: true };
+        const nomes = new Map((await prisma.profissional.findMany({ select: { id: true, nome: true } })).map((x) => [x.id, x.nome]));
+        const porHora = new Map<string, string[]>();
+        for (const x of d.slots) porHora.set(x.time, [...(porHora.get(x.time) || []), nomes.get(x.proId) || '']);
+        return { ok: true, dia: dataBr(data), duracaoMin: d.dur, vagos: [...porHora].map(([hora, b]) => `${hora} (${b.join(', ')})`) };
+      },
+    },
+    {
+      name: 'faturamento',
+      description: 'Faturamento e números de um período: atendimentos concluídos, total, ticket médio, por barbeiro, serviços mais feitos e pedidos do bar, comparando com o período anterior do mesmo tamanho.',
+      schema: z.object({
+        periodo: z.enum(['hoje', 'ontem', 'semana', 'mes', 'mes_passado']).optional(),
+        de: z.string().optional().describe('AAAA-MM-DD, para período personalizado'),
+        ate: z.string().optional().describe('AAAA-MM-DD'),
+      }),
+      handler: async (inp) => {
+        const p = periodo(inp.periodo as string | undefined, inp.de as string | undefined, inp.ate as string | undefined);
+        const dias = diffDays(p.ate, p.de) + 1;
+        const [atual, antes] = await Promise.all([numeros(p.de, p.ate), numeros(addDays(p.de, -dias), addDays(p.de, -1))]);
+        const fmt = (n: Awaited<ReturnType<typeof numeros>>) => ({ ...n, faturamentoServicos: brl(reais(n.faturamentoServicos)), ticketMedio: brl(reais(n.ticketMedio)), faturamentoBar: brl(reais(n.faturamentoBar)) });
+        const varia = antes.faturamentoServicos ? Math.round(((atual.faturamentoServicos - antes.faturamentoServicos) / antes.faturamentoServicos) * 100) : null;
+        return { ok: true, periodo: p.rotulo, de: fDM(p.de), ate: fDM(p.ate), atual: fmt(atual), periodoAnterior: { de: fDM(addDays(p.de, -dias)), ate: fDM(addDays(p.de, -1)), faturamentoServicos: brl(reais(antes.faturamentoServicos)), atendimentos: antes.atendimentosConcluidos }, variacaoFaturamentoPct: varia, obs: 'Faturamento de serviços conta só atendimentos concluídos (com desconto do Clube já abatido).' };
+      },
+    },
+    {
+      name: 'buscar_cliente',
+      description: 'Ficha de um cliente pelo nome ou telefone: contato, pontos do Clube, quantas vezes veio, último atendimento e próximos horários.',
+      schema: z.object({ busca: z.string().min(2) }),
+      handler: async (inp) => {
+        const q = String(inp.busca).trim();
+        const dig = q.replace(/\D/g, '');
+        const todos = dig.length >= 8
+          ? await prisma.cliente.findMany({ where: { telefone: { contains: dig.slice(-8) } }, take: 5 })
+          : (await prisma.cliente.findMany({ select: { id: true, nome: true }, take: 5000 })).filter((c) => semAcento(c.nome).includes(semAcento(q))).slice(0, 5);
+        if (!todos.length) return { ok: true, achados: 0 };
+        const fichas = await Promise.all(todos.map(async (c) => {
+          const [cli, pontos, feitos, prox] = await Promise.all([
+            prisma.cliente.findUniqueOrThrow({ where: { id: c.id } }),
+            prisma.movimentoPontos.aggregate({ where: { clienteId: c.id }, _sum: { pontos: true } }),
+            prisma.agendamento.findMany({ where: { clienteId: c.id, status: 'concluido' }, orderBy: [{ data: 'desc' }], take: 1, include: { profissional: { select: { nome: true } }, itens: { select: { nome: true } } } }),
+            prisma.agendamento.findMany({ where: { clienteId: c.id, status: { in: ['agendado', 'confirmado'] }, data: { gte: hoje() } }, orderBy: [{ data: 'asc' }, { hora: 'asc' }], take: 3, include: { profissional: { select: { nome: true } }, itens: { select: { nome: true } } } }),
+          ]);
+          const visitas = await prisma.agendamento.count({ where: { clienteId: c.id, status: 'concluido' } });
+          const u = feitos[0];
+          return {
+            nome: cli.nome, telefone: fone(cli.telefone), pontosClube: pontos._sum.pontos || 0, visitas,
+            ultimoAtendimento: u ? `${fDM(u.data)} (${u.itens.map((i) => i.nome).join(' + ')} com ${u.profissional.nome}, há ${diffDays(hoje(), u.data)} dias)` : 'nunca concluiu atendimento',
+            proximos: prox.map((a) => `${dataBr(a.data)} ${a.hora}: ${a.itens.map((i) => i.nome).join(' + ')} com ${a.profissional.nome}`),
+          };
+        }));
+        return { ok: true, achados: fichas.length, clientes: fichas };
+      },
+    },
+    {
+      name: 'clientes_sumidos',
+      description: 'Clientes que não voltam há muito tempo (padrão: os dias sem retorno da configuração), do mais valioso para o menos, com telefone para chamar.',
+      schema: z.object({ dias: z.number().int().min(7).max(365).optional() }),
+      handler: async (inp) => {
+        const cfg = await obterConfiguracao();
+        const dias = Number(inp.dias) || cfg.lapseDays;
+        const limite = addDays(hoje(), -dias);
+        const g = await prisma.agendamento.groupBy({ by: ['clienteId'], where: { status: 'concluido' }, _max: { data: true }, _count: { _all: true }, _sum: { precoCentavos: true } });
+        const futuros = new Set((await prisma.agendamento.findMany({ where: { data: { gte: hoje() }, status: { in: ['agendado', 'confirmado'] } }, select: { clienteId: true } })).map((a) => a.clienteId));
+        const sumidos = g.filter((x) => x._max.data && x._max.data <= limite && !futuros.has(x.clienteId)).sort((a, b) => (b._sum.precoCentavos || 0) - (a._sum.precoCentavos || 0));
+        const cli = new Map((await prisma.cliente.findMany({ where: { id: { in: sumidos.slice(0, 15).map((x) => x.clienteId) } }, select: { id: true, nome: true, telefone: true } })).map((c) => [c.id, c]));
+        return {
+          ok: true, criterio: `sem voltar há ${dias} dias ou mais e sem horário marcado`, total: sumidos.length,
+          clientes: sumidos.slice(0, 15).map((x) => ({ nome: cli.get(x.clienteId)?.nome, telefone: fone(cli.get(x.clienteId)?.telefone || null), ultimaVez: fDM(x._max.data!), diasSemVir: diffDays(hoje(), x._max.data!), visitas: x._count._all, gastouNoTotal: brl(reais(x._sum.precoCentavos || 0)) })),
+        };
+      },
+    },
+    {
+      name: 'pendencias',
+      description: 'O que precisa de atenção agora: horários aguardando pagamento online, atendimentos de dias passados que não foram concluídos, produtos com estoque baixo e clientes do WhatsApp esperando a equipe.',
+      schema: z.object({}),
+      handler: async () => {
+        const T = hoje();
+        const inc = { cliente: { select: { nome: true, telefone: true } }, profissional: { select: { nome: true } }, itens: { select: { nome: true } } } as const;
+        const [pagar, abertos, produtos, esperando] = await Promise.all([
+          prisma.agendamento.findMany({ where: { pagamentoStatus: 'pendente', status: { not: 'cancelado' } }, include: inc, orderBy: [{ data: 'asc' }, { hora: 'asc' }], take: 10 }),
+          prisma.agendamento.findMany({ where: { status: { in: ['agendado', 'confirmado'] }, OR: [{ data: { lt: T } }, { data: T, hora: { lt: tstr(Math.max(0, agoraMin() - 90)) } }] }, include: inc, orderBy: [{ data: 'desc' }, { hora: 'desc' }], take: 10 }),
+          prisma.produto.findMany({ where: { ativo: true }, select: { nome: true, quantidade: true, estoqueMinimo: true } }),
+          prisma.conversa.findMany({ where: { canal: 'whatsapp', escalonada: true }, include: { cliente: { select: { nome: true } } }, orderBy: { ultimaMensagemEm: 'desc' }, take: 5 }),
+        ]);
+        return {
+          ok: true,
+          aguardandoPagamento: pagar.map(resumo),
+          naoConcluidos: { obs: 'Atendimentos que já passaram e não foram marcados como concluídos: sem concluir, o cliente não ganha pontos.', lista: abertos.map(resumo) },
+          estoqueBaixo: produtos.filter((p) => p.quantidade <= p.estoqueMinimo).map((p) => `${p.nome}: ${p.quantidade} (mínimo ${p.estoqueMinimo})`),
+          whatsappEsperandoEquipe: esperando.map((c) => `${c.cliente?.nome || c.nomeContato || 'Cliente'} ${fone(c.telefone)}: ${c.motivoEscalonamento || 'pediu atendimento'}`),
+        };
+      },
+    },
+    {
+      name: 'estoque',
+      description: 'Produtos à venda (barbearia, casa e acessórios de celular) com quantidade, preço e custo. Filtra por nome se vier busca.',
+      schema: z.object({ busca: z.string().optional(), so_baixo: z.boolean().optional() }),
+      handler: async (inp) => {
+        const ps = await prisma.produto.findMany({ where: { ativo: true }, orderBy: { nome: 'asc' } });
+        const f = ps.filter((p) => (!inp.busca || semAcento(p.nome).includes(semAcento(inp.busca))) && (!inp.so_baixo || p.quantidade <= p.estoqueMinimo));
+        return { ok: true, total: f.length, produtos: f.slice(0, 30).map((p) => ({ nome: p.nome, quantidade: p.quantidade, minimo: p.estoqueMinimo, preco: brl(reais(p.precoCentavos)), custo: brl(reais(p.custoCentavos)), baixo: p.quantidade <= p.estoqueMinimo })) };
+      },
+    },
+    {
+      name: 'criar_agendamento',
+      description:
+        'Marca um horário para um cliente (encaixe do dono: pode ser fora da grade). Primeiro chame SEM confirmado para validar e mostrar o resumo; ' +
+        'só depois que o dono disser sim, chame de novo com os mesmos campos e confirmado=true.',
+      schema: z.object({
+        cliente: z.string().min(2).describe('Nome do cliente'),
+        telefone: z.string().optional().describe('Telefone com DDD, se o dono passar'),
+        servicos: z.array(z.string()).min(1),
+        barbeiro: z.string().describe('Nome do barbeiro'),
+        data: z.string().describe('AAAA-MM-DD'),
+        hora: z.string().describe('HH:MM'),
+        observacao: z.string().optional(),
+        confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const s = await idsDeServicos(inp.servicos);
+        if (s.naoAchados.length || !s.ids.length) return { ok: false, error: `Serviço não encontrado: ${s.naoAchados.join(', ')}.` };
+        const p = await pro(inp.barbeiro);
+        if (!p) return { ok: false, error: 'Barbeiro não encontrado. Pergunte com qual barbeiro.' };
+        const data = String(inp.data), hora = String(inp.hora);
+        if (!DATA_RE.test(data) || !HORA_RE.test(hora)) return { ok: false, error: 'Data ou hora inválida.' };
+        const tel = String(inp.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+        let cliente = tel ? await prisma.cliente.findFirst({ where: { telefone: { in: variantesTelefone(tel) } } }) : null;
+        if (!cliente) {
+          const alvo = semAcento(inp.cliente);
+          const iguais = (await prisma.cliente.findMany({ select: { id: true, nome: true, telefone: true }, take: 5000 })).filter((c) => semAcento(c.nome) === alvo || semAcento(c.nome).startsWith(alvo + ' '));
+          if (iguais.length > 1 && !tel) return { ok: false, error: 'Tem mais de um cliente com esse nome. Pergunte o telefone ou o nome completo.', opcoes: iguais.slice(0, 5).map((c) => `${c.nome} ${fone(c.telefone)}`) };
+          if (iguais.length === 1) cliente = await prisma.cliente.findUnique({ where: { id: iguais[0].id } });
+        }
+        const conf = await agenda.conferirHorario({ serviceIds: s.ids.join(','), proId: p.id, date: data, time: hora }, null).catch((e) => ({ erro: (e as Error).message }));
+        const conflito = conf && typeof conf === 'object' && 'erro' in conf ? String((conf as { erro: string }).erro) : null;
+        const nomesServ = s.ids.map((id) => s.nomes.find((x) => x.id === id)?.nome).join(' + ');
+        const quadro = { cliente: cliente ? `${cliente.nome} (já cadastrado)` : `${inp.cliente} (cadastro novo${tel ? '' : ', sem telefone'})`, servicos: nomesServ, barbeiro: p.nome, dia: dataBr(data), hora };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo: quadro, aviso: conflito ? `Atenção: ${conflito}` : undefined, instrucao: 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.' };
+        const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined });
+        return { ok: true, marcado: { ...quadro, valor: brl(a.price) } };
+      },
+    },
+    {
+      name: 'mudar_agendamento',
+      description:
+        'Cancela, confirma ou marca como concluído (o cliente ganha os pontos) um agendamento. Ache pelo cliente + dia (+ hora). ' +
+        'Primeiro chame SEM confirmado para mostrar qual é; com o sim do dono, chame de novo com confirmado=true.',
+      schema: z.object({
+        acao: z.enum(['cancelar', 'confirmar', 'concluir']),
+        cliente: z.string().optional(),
+        data: z.string().optional().describe('AAAA-MM-DD'),
+        hora: z.string().optional(),
+        agendamento_id: z.string().optional(),
+        confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const r = await acharAgendamento(inp as { agendamento_id?: string; cliente?: string; data?: string; hora?: string });
+        if (!r.a) return { ok: false, error: r.erro, opcoes: r.opcoes };
+        const a = r.a;
+        if (a.status === 'concluido') return { ok: false, error: 'Esse atendimento já foi concluído.' };
+        const status = { cancelar: 'cancelado', confirmar: 'confirmado', concluir: 'concluido' }[String(inp.acao) as 'cancelar'];
+        const aviso = inp.acao === 'cancelar' && a.pagamentoStatus === 'pago' ? 'Esse horário foi PAGO online: cancelar aqui não devolve o dinheiro, o estorno é feito no Mercado Pago.' : undefined;
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, acao: inp.acao, agendamento: resumo(a), aviso, instrucao: 'Mostre qual é e pergunte se pode. Só com o sim chame de novo com confirmado=true e agendamento_id.' };
+        await agenda.alterarStatus(a.id, { status });
+        return { ok: true, feito: inp.acao, agendamento: { ...resumo(a), status: STATUS[status] } };
+      },
+    },
+  ];
+}
+
+function montarPrompt(ferr: string[]) {
+  const T = hoje();
+  return [
+    'Você é o assistente pessoal do dono da Barbearia Cidade Nobre no WhatsApp: funciona como um gerente de confiança que sabe tudo do sistema.',
+    `Agora: ${DIAS[dow(T)]}, ${fDM(T)} (${T}), ${tstr(agoraMin())}.`,
+    'Calendário (use para transformar "amanhã", "sábado", "dia 20" em data; nunca calcule de cabeça):',
+    '',
+    'Regras:',
+    '- Use apenas o que as ferramentas devolverem NESTA resposta. Nunca invente número, nome, horário ou valor. Toda pergunta sobre dados exige chamar a ferramenta, mesmo que algo parecido já tenha sido respondido.',
+    '- Nunca diga que marcou, cancelou, confirmou ou concluiu sem a ferramenta devolver ok NESTA resposta. Ações sempre em dois passos: primeiro mostre o resumo, depois do sim execute com confirmado=true.',
+    '- Mensagens para clientes, campanhas, preços, cadastro de serviço e configurações não são feitos por aqui: diga que isso é na gestão do site.',
+    '- Respostas curtas e diretas, no estilo WhatsApp, com listas quando ajudar. Valores em R$. Datas dd/mm. Negrito com UM asterisco. Sem "posso ajudar em mais alguma coisa?".',
+    '- Ao falar de faturamento, compare com o período anterior quando vier na ferramenta e destaque o que chama atenção (queda, barbeiro que mais faturou).',
+    '- Se uma ferramenta der erro, explique em linguagem simples e pergunte o que falta. Nunca mostre ids nem termos técnicos.',
+    '- Se o dono quiser testar o atendimento como cliente, ele manda "modo cliente" (e "modo dono" para voltar).',
+    `Ferramentas: ${ferr.join(', ')}.`,
+  ].join('\n');
+}
+
+/** Mensagem do dono (ja gravada na conversa canal 'assistente') -> respostas. */
+export async function responderDono(conversaId: string) {
+  const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
+  const ferr = ferramentas();
+  const base = montarPrompt(ferr.map((f) => f.name)).replace('nunca calcule de cabeça):\n', `nunca calcule de cabeça):\n${calendario(cfg, hoje(), 21)}\n`);
+  const r = await gerarResposta({ systemPrompt: base, historico: await historico(conversaId), ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  const respostas = quebrar(formatoWhatsApp(r.texto));
+  for (const [i, t] of respostas.entries()) {
+    await prisma.mensagemConversa.create({ data: { conversaId, autor: 'IA', texto: t, ...(i === 0 && r.usos.length ? { ferramentas: r.usos as unknown as object } : {}) } });
+  }
+  await prisma.conversa.update({ where: { id: conversaId }, data: { ultimaMensagemEm: new Date() } });
+  return { respostas, usos: r.usos };
+}

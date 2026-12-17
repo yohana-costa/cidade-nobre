@@ -336,6 +336,7 @@ model AgenteIA {
   openaiApiKey          String?
   numerosTeste          String[]  @default([]) // numeros liberados: a IA so responde a eles no WhatsApp
   responderTodos        Boolean   @default(false) // false = so os numeros liberados; true = todo mundo
+  numerosDono         String[] @default([]) // assistente pessoal: estes numeros falam com o assistente do dono, nao com o atendente
   // WhatsApp pela Datafy (espelho da API oficial da Meta). Tokens nunca voltam para o front.
   datafyContaToken      String? // sk_acct_ (vazio = DATAFY_ACCOUNT_TOKEN do servidor)
   datafyCanalId         String?
@@ -357,7 +358,8 @@ model AgenteIA {
 model Conversa {
   id                  String             @id @default(uuid())
   telefone            String
-  canal               String             @default("whatsapp") // whatsapp | teste
+  canal               String             @default("whatsapp") // whatsapp | teste | assistente (dono)
+  modoCliente         Boolean            @default(false) // dono testando como cliente ("modo cliente")
   clienteId           String?
   cliente             Cliente?           @relation(fields: [clienteId], references: [id], onDelete: SetNull)
   nomeContato         String?

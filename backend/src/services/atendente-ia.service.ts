@@ -24,6 +24,7 @@ export async function obter() {
     tempoRetornoMin: a.tempoRetornoMin,
     modelo: a.modelo || '',
     numerosTeste: a.numerosTeste,
+    numerosDono: a.numerosDono,
     responderTodos: a.responderTodos,
     // a chave nunca volta para o front
     chaveConfigurada: !!a.openaiApiKey,
@@ -62,6 +63,7 @@ const salvarSchema = z.object({
   openaiApiKey: z.string().trim().max(300).optional(),
   removerChave: z.boolean().optional(),
   numerosTeste: z.array(z.string()).max(30).optional(),
+  numerosDono: z.array(z.string()).max(10).optional(),
   responderTodos: z.boolean().optional(),
   datafyCanalId: z.string().trim().max(80).optional(),
   datafyPhoneNumberId: z.string().trim().max(40).optional().refine((v) => !v || /^\d{5,30}$/.test(v), 'Phone Number ID: só números.'),
@@ -93,6 +95,7 @@ export async function salvar(body: unknown) {
       tempoRetornoMin: d.tempoRetornoMin,
       modelo: vazio(d.modelo),
       numerosTeste: d.numerosTeste?.map((n) => telefoneLocal(n)).filter((n) => n.length >= 10),
+      numerosDono: d.numerosDono?.map((n) => telefoneLocal(n)).filter((n) => n.length >= 10),
       ...(d.removerChave ? { openaiApiKey: null } : d.openaiApiKey ? { openaiApiKey: d.openaiApiKey } : {}),
       responderTodos: d.responderTodos,
       datafyCanalId: vazio(d.datafyCanalId),

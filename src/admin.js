@@ -766,7 +766,10 @@ function vIaConfig(C) {
     <form class="form" id="ia-form-quem" style="margin-top:14px" novalidate><div class="fld-row">
       <div class="fld"><label for="ia-quem">Quem a IA responde</label><select id="ia-quem" class="sel" ${dis}><option value="liberados" ${C.responderTodos ? '' : 'selected'}>Só os números liberados</option><option value="todos" ${C.responderTodos ? 'selected' : ''}>Todos os clientes</option></select></div>
       ${fld('teste', 'Números liberados', (C.numerosTeste || []).map(fmtPhone).join(', '), '(11) 99999-0000, (11) 98888-0000', 'inputmode="tel"', 'separados por vírgula')}
-    </div></form>
+    </div>
+    <div class="fld-row">${fld('dono', 'Assistente pessoal: números do dono', (C.numerosDono || []).map(fmtPhone).join(', '), '(11) 99999-0000', 'inputmode="tel"', 'separados por vírgula')}</div>
+    <p class="note" style="margin:-4px 0 12px">Quem estiver aqui conversa com o assistente pessoal em vez do atendente: agenda, faturamento, clientes sumidos, pendências, estoque, e marca ou cancela horários (sempre pedindo confirmação). Para testar o atendente como cliente, mande "modo cliente" no WhatsApp; "modo dono" volta.</p>
+    </form>
     ${adm ? `<button class="btn btn-gold btn-sm" data-act="ia-save">Salvar</button>` : ''}
   </div></section>
   ${vIaWhats(C, adm, dis)}

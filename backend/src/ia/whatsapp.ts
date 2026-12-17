@@ -8,6 +8,7 @@ import { config } from '../config/env';
 import { fmtPhone } from '../lib/base';
 import * as datafy from './datafy';
 import { linhaAgente, numeroLiberado, receberMensagem, telefoneLocal } from './atendente';
+import { ehDono, responderDono } from './assistente';
 
 const ESPERA_MS = Number(process.env.WHATSAPP_ESPERA_MS || 6000);
 const PAUSA_BALOES_MS = Number(process.env.WHATSAPP_PAUSA_BALOES_MS || 1200);
@@ -119,6 +120,7 @@ async function entrada(m: Obj, nome: string | null) {
   if (wamid && (await prisma.mensagemConversa.count({ where: { externalId: wamid } }))) return;
   const texto = await textoDa(m);
   if (!texto) return;
+  if (await entradaDono(telefone, para, texto, wamid)) return;
   const conversa = await conversaDe(telefone, nome);
   if (!(await gravar(conversa.id, 'CLIENTE', texto.slice(0, 2000), wamid))) return;
 
@@ -132,6 +134,46 @@ async function entrada(m: Obj, nome: string | null) {
     responder(telefone, para, wamid, nome).catch((e) => console.error('[whatsapp] falha ao responder', e));
   }, ESPERA_MS);
   pendentes.set(telefone, { timer, wamid: wamid || '', para, nome });
+}
+
+/* ============ assistente pessoal do dono ============ */
+// Numero do dono fala com o assistente (conversa canal 'assistente'). "modo cliente" deixa o dono
+// testar o atendente como se fosse cliente; "modo dono" volta.
+async function entradaDono(telefone: string, para: string, texto: string, wamid: string | null) {
+  const a = await linhaAgente();
+  if (!ehDono(a.numerosDono || [], telefone)) return false;
+  const c = await prisma.conversa.upsert({ where: { telefone_canal: { telefone, canal: 'assistente' } }, create: { telefone, canal: 'assistente' }, update: {} });
+  const comando = texto.trim().toLowerCase().replace(/[.!]+$/, '');
+  const l = await linhaDatafy();
+  if (comando === 'modo cliente' || comando === 'modo dono') {
+    const cliente = comando === 'modo cliente';
+    await prisma.conversa.update({ where: { id: c.id }, data: { modoCliente: cliente } });
+    if (l) await datafy.enviarTexto(l, para, cliente ? 'Modo cliente ligado: agora quem te responde é o atendente, como se você fosse um cliente. Mande "modo dono" para voltar a falar comigo.' : 'Pronto, voltei. Pode perguntar da agenda, do faturamento, dos clientes...').catch((e) => console.error('[assistente] envio falhou', e));
+    return true;
+  }
+  if (c.modoCliente) return false;
+  if (!(await gravar(c.id, 'CLIENTE', texto.slice(0, 2000), wamid))) return true;
+  await prisma.conversa.update({ where: { id: c.id }, data: { ultimaMensagemEm: new Date() } });
+  const chave = `dono:${telefone}`;
+  const antes = pendentes.get(chave);
+  if (antes) clearTimeout(antes.timer);
+  const timer = setTimeout(() => {
+    pendentes.delete(chave);
+    (async () => {
+      if (!l) return;
+      if (wamid) await datafy.marcarLida(l, wamid, true).catch(() => undefined);
+      const r = await responderDono(c.id).catch(async (e) => {
+        console.error('[assistente] falhou', e);
+        return { respostas: ['Não consegui consultar agora. Tenta de novo em instantes.'] };
+      });
+      for (const [i, t] of r.respostas.entries()) {
+        if (i > 0) await dormir(PAUSA_BALOES_MS);
+        await datafy.enviarTexto(l, para, t);
+      }
+    })().catch((e) => console.error('[assistente] envio falhou', e));
+  }, ESPERA_MS);
+  pendentes.set(chave, { timer, wamid: wamid || '', para, nome: null });
+  return true;
 }
 
 async function responder(telefone: string, para: string, wamid: string | null, nome: string | null) {

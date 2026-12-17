@@ -653,6 +653,7 @@ document.addEventListener('click', async e => {
           nome: val('ia-nome'), tom: val('ia-tom'), informacoesNegocio: val('ia-info') === (C && C.padroes.informacoesNegocio) ? '' : val('ia-info'),
           promptPrincipal: prompt, mensagemEscalonamento: val('ia-esc'), numeroEscalonamento: val('ia-num'),
           tempoRetornoMin: Number(val('ia-ret')) || 15, numerosTeste: val('ia-teste').split(/[,;]+/).map(x => x.trim()).filter(Boolean),
+          numerosDono: val('ia-dono').split(/[,;]+/).map(x => x.trim()).filter(Boolean),
           responderTodos: val('ia-quem') === 'todos',
           modelo: val('ia-modelo'), ...(val('ia-key') ? { openaiApiKey: val('ia-key') } : {}),
         };
