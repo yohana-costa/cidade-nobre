@@ -306,12 +306,27 @@ function ferramentas(): Ferramenta[] {
         novo_nome: z.string().min(2).optional(),
         aparece_no_site: z.boolean().optional(),
         barbeiros: z.array(z.string()).optional().describe('Lista COMPLETA de quem passa a fazer o serviço'),
+        remover: z.boolean().optional().describe('true = excluir o serviço do catálogo (sai do site; o histórico fica)'),
         confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
         const r = await servicoPorNome(inp.servico);
         if (!r.s) return { ok: false, error: r.erro, opcoes: r.opcoes };
         const s = r.s;
+        if (inp.remover) {
+          const resumoRem = { servico: s.nome, preco: brl(reais(s.precoCentavos)), acao: 'excluir do catálogo (sai do site e do agendamento; o histórico continua)' };
+          if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo: resumoRem, instrucao: 'Mostre qual serviço vai ser excluído e pergunte se pode. Só com o sim chame de novo com confirmado=true.' };
+          try {
+            await catalogo.removerServico(s.id);
+          } catch (e) {
+            return { ok: false, error: erroDe(e) };
+          }
+          return { ok: true, excluido: resumoRem };
+        }
+        if (inp.novo_nome && semAcento(inp.novo_nome) !== semAcento(s.nome)) {
+          const outro = await prisma.servico.findFirst({ where: { ativo: true, nome: { equals: String(inp.novo_nome).trim(), mode: 'insensitive' } }, select: { nome: true } });
+          if (outro) return { ok: false, error: `Já existe o serviço "${outro.nome}". Se o dono quer que este passe a ter esse nome, primeiro exclua o outro (alterar_servico com remover=true no "${outro.nome}", com confirmação) e depois renomeie este.` };
+        }
         let proIds: string[] | undefined;
         if (Array.isArray(inp.barbeiros)) {
           const achados = await Promise.all((inp.barbeiros as string[]).map((b) => pro(b)));
@@ -355,6 +370,8 @@ function ferramentas(): Ferramenta[] {
         novo_nome: z.string().min(2).optional(),
         folgas: z.array(z.string()).optional().describe('Dias de folga na semana, ex.: ["segunda"]. Lista vazia = sem folga'),
         servicos: z.array(z.string()).optional().describe('Lista COMPLETA de serviços que ele faz (em cadastrar e servicos)'),
+        adicionar_servicos: z.array(z.string()).optional().describe('Em servicos: serviços a ACRESCENTAR aos que ele já faz'),
+        remover_servicos: z.array(z.string()).optional().describe('Em servicos: serviços a TIRAR dos que ele já faz (ex.: "todos menos unha" = remover os de unha)'),
         confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
@@ -372,6 +389,14 @@ function ferramentas(): Ferramenta[] {
           const s = await idsDeServicos(inp.servicos);
           if (s.naoAchados.length) return { ok: false, error: `Serviço não encontrado: ${s.naoAchados.join(', ')}.` };
           servIds = s.ids;
+        }
+        if (p && (Array.isArray(inp.adicionar_servicos) || Array.isArray(inp.remover_servicos))) {
+          const atuais = (await prisma.profissional.findUnique({ where: { id: p.id }, select: { servicos: { where: { ativo: true }, select: { id: true } } } }))?.servicos.map((x) => x.id) || [];
+          const add = Array.isArray(inp.adicionar_servicos) ? await idsDeServicos(inp.adicionar_servicos) : { ids: [] as string[], naoAchados: [] as string[] };
+          const rem = Array.isArray(inp.remover_servicos) ? await idsDeServicos(inp.remover_servicos) : { ids: [] as string[], naoAchados: [] as string[] };
+          const falta = [...add.naoAchados, ...rem.naoAchados];
+          if (falta.length) return { ok: false, error: `Serviço não encontrado: ${falta.join(', ')}.` };
+          servIds = [...new Set([...(servIds || atuais), ...add.ids])].filter((id) => !rem.ids.includes(id));
         }
         if (acao === 'folgas' && !folgas) return { ok: false, error: 'Diga os dias de folga.' };
         if ((acao === 'servicos' || acao === 'cadastrar') && !servIds?.length) return { ok: false, error: 'Diga quais serviços ele faz.' };
@@ -657,6 +682,54 @@ function montarPrompt(ferr: string[]) {
   ].join('\n');
 }
 
+/* ============ acoes pendentes ============ */
+// O historico guarda so o texto, nao o resultado das ferramentas: no "sim" o modelo refazia a
+// validacao e perguntava de novo (Cidade Nobre, 17/12/2026: renomear, excluir e os servicos da
+// Isadora nunca foram gravados). Agora a acao mostrada fica guardada e o "sim" executa ela mesma.
+const MARCA_PENDENTE = '[acoes-pendentes]';
+const SIM = /^\s*(sim|s|pode|pode sim|pode confirmar|pode fazer|confirma|confirmo|confirmado|isso|isso mesmo|ok|okay|manda|fechado|beleza|blz|bora|perfeito|certo|correto|exatamente|faz|faz isso|pode ser|com certeza|claro|positivo|ss)\s*[.!👍✅]*\s*$/i;
+const chaveAcao = (u: { name: string; input: Record<string, unknown> }) =>
+  `${u.name}|${['servico', 'barbeiro', 'cliente', 'produto', 'agendamento_id', 'acao', 'data', 'hora', 'nome'].map((k) => semAcento(u.input[k] ?? '')).join('|')}`;
+
+async function guardarPendentes(conversaId: string, usos: { name: string; input: unknown; ok: boolean }[], ferr: Ferramenta[]) {
+  const comConfirmacao = new Set(ferr.filter((f) => 'confirmado' in f.schema.shape).map((f) => f.name));
+  const executadas = new Set(usos.filter((u) => u.ok && (u.input as Record<string, unknown>)?.confirmado === true).map((u) => chaveAcao(u as { name: string; input: Record<string, unknown> })));
+  const ultimas = new Map<string, { name: string; input: Record<string, unknown> }>();
+  for (const u of usos) {
+    const input = (u.input || {}) as Record<string, unknown>;
+    if (!u.ok || !comConfirmacao.has(u.name) || input.confirmado === true) continue;
+    const k = chaveAcao({ name: u.name, input });
+    if (!executadas.has(k)) ultimas.set(k, { name: u.name, input });
+  }
+  if (ultimas.size) await prisma.mensagemConversa.create({ data: { conversaId, autor: 'SISTEMA', texto: `${MARCA_PENDENTE} ${JSON.stringify([...ultimas.values()])}` } });
+}
+
+/** "sim" logo depois de um resumo: executa as acoes guardadas com confirmado=true. */
+async function executarPendentes(conversaId: string, ferr: Ferramenta[]) {
+  const ultimaCliente = await prisma.mensagemConversa.findFirst({ where: { conversaId, autor: 'CLIENTE' }, orderBy: { criadoEm: 'desc' } });
+  if (!ultimaCliente || !SIM.test(ultimaCliente.texto.replace(/^\[áudio\]\s*/i, ''))) return null;
+  const anterior = await prisma.mensagemConversa.findFirst({ where: { conversaId, autor: 'CLIENTE', criadoEm: { lt: ultimaCliente.criadoEm } }, orderBy: { criadoEm: 'desc' } });
+  const marca = await prisma.mensagemConversa.findFirst({
+    where: { conversaId, autor: 'SISTEMA', texto: { startsWith: MARCA_PENDENTE }, criadoEm: { lt: ultimaCliente.criadoEm, ...(anterior ? { gt: anterior.criadoEm } : {}) } },
+    orderBy: { criadoEm: 'desc' },
+  });
+  if (!marca) return null;
+  let acoes: { name: string; input: Record<string, unknown> }[] = [];
+  try { acoes = JSON.parse(marca.texto.slice(MARCA_PENDENTE.length)); } catch { return null; }
+  const resultados: unknown[] = [];
+  for (const a of acoes) {
+    const f = ferr.find((x) => x.name === a.name);
+    if (!f) continue;
+    try {
+      resultados.push({ ferramenta: a.name, resultado: await f.handler({ ...a.input, confirmado: true }) });
+    } catch (e) {
+      resultados.push({ ferramenta: a.name, resultado: { ok: false, error: erroDe(e) } });
+    }
+  }
+  await prisma.mensagemConversa.update({ where: { id: marca.id }, data: { texto: `[acoes-executadas] ${marca.texto.slice(MARCA_PENDENTE.length)}` } });
+  return resultados;
+}
+
 /** Texto do relatorio automatico das 10h (diario; segunda junta o semanal; dia 1 junta o mensal). */
 export async function textoRelatorioAutomatico(tipos: TipoRelatorio[]) {
   const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
@@ -682,7 +755,12 @@ export async function responderDono(conversaId: string) {
 
 Informações da barbearia (endereço e horário de funcionamento; se o dono perguntar, responda direto com isto):
 ${ag.informacoes}`;
-  const r = await gerarResposta({ systemPrompt: comInfo, historico: await historico(conversaId), ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  const feitas = await executarPendentes(conversaId, ferr);
+  const extra = feitas
+    ? [{ role: 'system' as const, content: `O dono disse sim e o sistema JÁ EXECUTOU as ações que estavam aguardando confirmação. Resultados: ${JSON.stringify(feitas)}. Informe o resultado de cada uma (✅ quando ok; o erro em linguagem simples quando não). NÃO chame de novo essas ferramentas e não peça confirmação de novo.` }]
+    : [];
+  const r = await gerarResposta({ systemPrompt: comInfo, historico: [...(await historico(conversaId)), ...extra], ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  await guardarPendentes(conversaId, r.usos, ferr);
   const respostas = quebrar(formatoWhatsApp(r.texto));
   for (const [i, t] of respostas.entries()) {
     await prisma.mensagemConversa.create({ data: { conversaId, autor: 'IA', texto: t, ...(i === 0 && r.usos.length ? { ferramentas: r.usos as unknown as object } : {}) } });
