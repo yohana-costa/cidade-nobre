@@ -203,14 +203,16 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
     {
       name: 'criar_agendamento',
       description:
-        'Registra o agendamento na agenda (mesmas regras do site). Só use depois de o horário vir livre em consultar_horarios e o cliente ter escolhido serviço, dia e hora. ' +
-        'Precisa do nome do cliente se ele ainda não tiver cadastro. Devolve o link de pagamento quando a barbearia cobra online.',
+        'Registra o agendamento na agenda (mesmas regras do site). Dois passos: 1) chame SEM confirmado assim que o cliente escolher o horário: confere se está livre e devolve o resumo para você mostrar e perguntar se pode confirmar; ' +
+        '2) com o sim do cliente, chame de novo com os mesmos campos e confirmado=true. Um agendamento por pessoa. Precisa do nome do cliente se ele ainda não tiver cadastro. Devolve o link de pagamento quando a barbearia cobra online.',
       schema: z.object({
         servicos: z.array(z.string()).min(1).describe('Nomes ou ids dos serviços'),
         barbeiro: z.string().optional().describe('Nome ou id; vazio = qualquer um'),
         data: z.string().describe('AAAA-MM-DD'),
         hora: z.string().describe('HH:MM'),
         nome: z.string().optional().describe('Nome do cliente, se ainda não tiver cadastro'),
+        para_quem: z.string().optional().describe('Se o horário for de outra pessoa (filho, amigo), o nome dela'),
+        confirmado: z.boolean().optional().describe('true só depois de o cliente confirmar o resumo'),
       }),
       handler: async (inp) => {
         const r = await idsDeServicos(inp.servicos);
@@ -221,6 +223,32 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
         const c = await clienteAtual();
         const nome = c?.nome || String(inp.nome || ctx.nomeContato || '').trim();
         if (nome.length < 3) return { ok: false, error: 'Falta o nome do cliente. Pergunte o nome dele antes de agendar.' };
+        // confere o horario antes (sem isso a IA dizia "outro cliente acabou de reservar" para horario que so tinha passado do prazo minimo)
+        const dia = await agenda.horariosDoDia(r.ids, pro, String(inp.data)).catch(() => null);
+        const livres = dia && !dia.closed ? [...new Set(dia.slots.map((s) => s.time))] : [];
+        if (!livres.includes(String(inp.hora))) {
+          return {
+            ok: false,
+            error: `${fDM(String(inp.data))} às ${inp.hora} não está livre para esse serviço${pro !== 'any' ? ' com esse barbeiro' : ''} (ocupado ou já dentro do prazo mínimo de antecedência).`,
+            horariosLivres: livres.slice(0, 6),
+            instrucao: 'Não diga que outro cliente reservou. Diga que esse horário não está disponível e ofereça os horários livres que vieram aqui (no máximo 6).',
+          };
+        }
+        if (!inp.confirmado) {
+          const servs = await prisma.servico.findMany({ where: { id: { in: r.ids } }, select: { nome: true, precoCentavos: true } });
+          const nomesPro = await nomesDosPros();
+          return {
+            ok: true, precisaConfirmar: true,
+            resumo: {
+              cliente: inp.para_quem ? `${String(inp.para_quem)} (marcado no nome de ${nome})` : nome,
+              servicos: servs.map((s) => s.nome).join(' + '),
+              barbeiro: pro === 'any' ? 'sem preferência (o sistema escolhe um livre)' : nomesPro.get(pro),
+              dia: dataBr(String(inp.data)), hora: String(inp.hora),
+              valor: brl(servs.reduce((s, x) => s + x.precoCentavos, 0) / 100),
+            },
+            instrucao: 'Mostre o resumo numa mensagem só (nome, serviço, barbeiro, dia, hora e valor) e pergunte se pode confirmar. Se o cliente ainda não disse a preferência de barbeiro, pergunte junto ("tem preferência de barbeiro ou pode ser qualquer um?"). Só com o sim chame de novo com confirmado=true.',
+          };
+        }
         if (!c && inp.nome) {
           ctx.nomeContato = nome;
           await prisma.conversa.update({ where: { id: ctx.conversaId }, data: { nomeContato: nome } });

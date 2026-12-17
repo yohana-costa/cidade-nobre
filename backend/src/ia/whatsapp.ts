@@ -183,6 +183,22 @@ async function entradaDono(telefone: string, para: string, texto: string, wamid:
   return true;
 }
 
+/** Depois de reiniciar (deploy no meio da espera de juntar mensagens), responde quem ficou sem resposta
+ *  nos ultimos 10 minutos: a fila `pendentes` fica so na memoria (Joao/SMG ficou sem resposta em 17/12). */
+export async function retomarPendentes() {
+  const a = await linhaAgente();
+  if (!a.ativo) return;
+  const desde = new Date(Date.now() - 10 * 60 * 1000);
+  const convs = await prisma.conversa.findMany({ where: { canal: 'whatsapp', ultimaMensagemEm: { gt: desde } }, select: { id: true, telefone: true, nomeContato: true, pausadaAte: true } });
+  for (const c of convs) {
+    const ultima = await prisma.mensagemConversa.findFirst({ where: { conversaId: c.id }, orderBy: { criadoEm: 'desc' }, select: { autor: true, externalId: true, criadoEm: true } });
+    if (!ultima || ultima.autor !== 'CLIENTE' || ultima.criadoEm < desde) continue;
+    if (!numeroLiberado(a, c.telefone) || (c.pausadaAte && c.pausadaAte > new Date())) continue;
+    console.log('[whatsapp] retomando conversa sem resposta', c.telefone);
+    await responder(c.telefone, `55${c.telefone}`, ultima.externalId, c.nomeContato).catch((e) => console.error('[whatsapp] retomada falhou', e));
+  }
+}
+
 async function responder(telefone: string, para: string, wamid: string | null, nome: string | null) {
   const l = await linhaDatafy();
   if (!l) return;
