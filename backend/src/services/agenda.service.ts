@@ -396,7 +396,8 @@ export async function alterarStatus(id: string, body: unknown) {
       status === 'cancelado' && a.pagamentoStatus === 'pendente' ? { pagamentoStatus: 'cancelado' }
       : status !== 'cancelado' && a.status === 'cancelado' && a.pagamentoStatus !== 'pago' ? { pagamentoStatus: 'nao_exigido' }
       : {};
-    const up = await tx.agendamento.update({ where: { id }, data: { status, ...pagamento }, include: apptInclude });
+    // reativar desfaz a falta registrada
+    const up = await tx.agendamento.update({ where: { id }, data: { status, ...pagamento, ...(status !== 'cancelado' ? { faltou: false } : {}) }, include: apptInclude });
     return { appt: apptView(up) };
   });
 }

@@ -98,14 +98,14 @@ async function acharAgendamento(inp: { agendamento_id?: string; cliente?: string
     where: { data: inp.data && DATA_RE.test(inp.data) ? inp.data : { gte: addDays(hoje(), -1) }, status: { not: 'cancelado' }, ...(inp.hora && HORA_RE.test(inp.hora) ? { hora: inp.hora } : {}) },
     include, orderBy: [{ data: 'asc' }, { hora: 'asc' }], take: 300,
   })).filter((a) => semAcento(a.cliente.nome).includes(alvo));
-  if (!lista.length) return { erro: `Não achei agendamento de "${inp.cliente}"${inp.data ? ` em ${fDM(inp.data)}` : ''}.` };
+  if (!lista.length) return { erro: `Não achei agendamento de "${inp.cliente}"${inp.data ? ` em ${fDM(inp.data)}` : ''}. Se o cliente foi atendido sem agendamento, use criar_agendamento com ja_atendido=true e a hora de agora (com o mesmo protocolo de confirmação).` };
   if (lista.length > 1) return { erro: 'Achei mais de um. Pergunte qual.', opcoes: lista.slice(0, 6).map(resumo) };
   return { a: lista[0] };
 }
-type AgComTudo = { id: string; data: string; hora: string; status: string; pagamentoStatus: string; precoCentavos: number; descontoCentavos: number; origem: string; cliente: { nome: string; telefone: string | null }; profissional: { nome: string }; itens: { nome: string }[] };
+type AgComTudo = { id: string; data: string; hora: string; status: string; faltou: boolean; pagamentoStatus: string; precoCentavos: number; descontoCentavos: number; origem: string; cliente: { nome: string; telefone: string | null }; profissional: { nome: string }; itens: { nome: string }[] };
 const resumo = (a: AgComTudo) => ({
   agendamento_id: a.id, dia: dataBr(a.data), hora: a.hora, cliente: a.cliente.nome, telefone: fone(a.cliente.telefone),
-  servicos: a.itens.map((i) => i.nome).join(' + '), barbeiro: a.profissional.nome, status: STATUS[a.status] || a.status,
+  servicos: a.itens.map((i) => i.nome).join(' + '), barbeiro: a.profissional.nome, status: a.status === 'cancelado' && a.faltou ? 'não compareceu' : STATUS[a.status] || a.status,
   pagamento: PAG[a.pagamentoStatus] || a.pagamentoStatus, valor: brl(reais(a.precoCentavos - a.descontoCentavos)),
 });
 
@@ -178,7 +178,7 @@ function ferramentas(): Ferramenta[] {
       name: 'cadastrar_produto',
       description: 'Cadastra um produto novo para vender (nome, preço de venda, quantidade em estoque, custo e onde aparece: barbearia, casa ou celular). Primeiro SEM confirmado; com o sim, confirmado=true.',
       schema: z.object({
-        nome: z.string().min(2), preco: z.number().min(0).describe('Preço de venda em reais'), quantidade: z.number().int().min(0).optional(),
+        nome: z.string().min(2), preco: z.number().min(0).describe('Preço de venda em reais'), quantidade: z.number().int().min(0).optional().describe("Unidades que a barbearia tem agora (ex.: 'chegaram 10' = 10)"),
         custo: z.number().min(0).optional(), onde: z.enum(['barbearia', 'casa', 'celular']).optional().describe('padrão: barbearia'), confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
@@ -434,9 +434,10 @@ function ferramentas(): Ferramenta[] {
             prisma.agendamento.findMany({ where: { clienteId: c.id, status: { in: ['agendado', 'confirmado'] }, data: { gte: hoje() } }, orderBy: [{ data: 'asc' }, { hora: 'asc' }], take: 3, include: { profissional: { select: { nome: true } }, itens: { select: { nome: true } } } }),
           ]);
           const visitas = await prisma.agendamento.count({ where: { clienteId: c.id, status: 'concluido' } });
+          const faltas = await prisma.agendamento.count({ where: { clienteId: c.id, faltou: true } });
           const u = feitos[0];
           return {
-            nome: cli.nome, telefone: fone(cli.telefone), pontosClube: pontos._sum.pontos || 0, visitas,
+            nome: cli.nome, telefone: fone(cli.telefone), pontosClube: pontos._sum.pontos || 0, visitas, faltas,
             ultimoAtendimento: u ? `${fDM(u.data)} (${u.itens.map((i) => i.nome).join(' + ')} com ${u.profissional.nome}, há ${diffDays(hoje(), u.data)} dias)` : 'nunca concluiu atendimento',
             proximos: prox.map((a) => `${dataBr(a.data)} ${a.hora}: ${a.itens.map((i) => i.nome).join(' + ')} com ${a.profissional.nome}`),
           };
@@ -507,6 +508,7 @@ function ferramentas(): Ferramenta[] {
         data: z.string().describe('AAAA-MM-DD'),
         hora: z.string().describe('HH:MM'),
         observacao: z.string().optional(),
+        ja_atendido: z.boolean().optional().describe('true = o cliente já foi atendido (atendimento na hora, sem agendamento): registra e já dá baixa como concluído'),
         confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
@@ -528,8 +530,12 @@ function ferramentas(): Ferramenta[] {
         const conflito = conf && typeof conf === 'object' && 'erro' in conf ? String((conf as { erro: string }).erro) : null;
         const nomesServ = s.ids.map((id) => s.nomes.find((x) => x.id === id)?.nome).join(' + ');
         const quadro = { cliente: cliente ? `${cliente.nome} (já cadastrado)` : `${inp.cliente} (cadastro novo${tel ? '' : ', sem telefone'})`, servicos: nomesServ, barbeiro: p.nome, dia: dataBr(data), hora };
-        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo: quadro, aviso: conflito ? `Atenção: ${conflito}` : undefined, instrucao: 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.' };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo: { ...quadro, ...(inp.ja_atendido ? { situacao: 'já atendido: vai registrar e concluir (entra no faturamento e dá pontos)' } : {}) }, aviso: conflito ? `Atenção: ${conflito}` : undefined, instrucao: 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.' };
         const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined });
+        if (inp.ja_atendido) {
+          await agenda.alterarStatus(a.id, { status: 'concluido' });
+          return { ok: true, registradoEConcluido: { ...quadro, valor: brl(a.price) }, obs: 'Atendimento registrado como concluído: entra no faturamento e o cliente ganha os pontos do Clube.' };
+        }
         return { ok: true, marcado: { ...quadro, valor: brl(a.price) } };
       },
     },
@@ -539,7 +545,7 @@ function ferramentas(): Ferramenta[] {
         'Cancela, confirma ou marca como concluído (o cliente ganha os pontos) um agendamento. Ache pelo cliente + dia (+ hora). ' +
         'Primeiro chame SEM confirmado para mostrar qual é; com o sim do dono, chame de novo com confirmado=true.',
       schema: z.object({
-        acao: z.enum(['cancelar', 'confirmar', 'concluir']),
+        acao: z.enum(['cancelar', 'confirmar', 'concluir', 'nao_compareceu']).describe('nao_compareceu = cliente faltou: libera o horário e conta como falta'),
         cliente: z.string().optional(),
         data: z.string().optional().describe('AAAA-MM-DD'),
         hora: z.string().optional(),
@@ -551,11 +557,13 @@ function ferramentas(): Ferramenta[] {
         if (!r.a) return { ok: false, error: r.erro, opcoes: r.opcoes };
         const a = r.a;
         if (a.status === 'concluido') return { ok: false, error: 'Esse atendimento já foi concluído.' };
-        const status = { cancelar: 'cancelado', confirmar: 'confirmado', concluir: 'concluido' }[String(inp.acao) as 'cancelar'];
+        const status = { cancelar: 'cancelado', confirmar: 'confirmado', concluir: 'concluido', nao_compareceu: 'cancelado' }[String(inp.acao) as 'cancelar'];
+        if (inp.acao === 'nao_compareceu' && a.data > hoje()) return { ok: false, error: 'Esse horário ainda não chegou: para tirar da agenda, é cancelar.' };
         const aviso = inp.acao === 'cancelar' && a.pagamentoStatus === 'pago' ? 'Esse horário foi PAGO online: cancelar aqui não devolve o dinheiro, o estorno é feito no Mercado Pago.' : undefined;
         if (!inp.confirmado) return { ok: true, precisaConfirmar: true, acao: inp.acao, agendamento: resumo(a), aviso, instrucao: 'Mostre qual é e pergunte se pode. Só com o sim chame de novo com confirmado=true e agendamento_id.' };
         await agenda.alterarStatus(a.id, { status });
-        return { ok: true, feito: inp.acao, agendamento: { ...resumo(a), status: STATUS[status] } };
+        if (inp.acao === 'nao_compareceu') await prisma.agendamento.update({ where: { id: a.id }, data: { faltou: true } });
+        return { ok: true, feito: inp.acao, agendamento: { ...resumo({ ...a, status, faltou: inp.acao === 'nao_compareceu' }) } };
       },
     },
   ];
@@ -589,10 +597,11 @@ function montarPrompt(ferr: string[]) {
     '- O que vier em `indisponivel` não existe no sistema: diga que não está disponível (em uma linha, no fim), nunca como zero. Não mostre seção vazia.',
     '- Hipótese é hipótese: separe o que é fato (dado) do que é possível causa.',
     '',
-    'Ações (marcar, cancelar, confirmar, concluir):',
+    'Ações (marcar, cancelar, confirmar, concluir, não compareceu):',
+    '- Cliente que faltou ("não veio", "deu bolo", "dá baixa que ele não apareceu"): `mudar_agendamento` com acao nao_compareceu (só para horário de hoje ou que já passou). Isso libera o horário e conta como falta; cancelar é para quem avisou.',
     '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
     '- Consultas e análises não pedem confirmação.',
-    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento: `criar_agendamento` e depois `mudar_agendamento` com acao concluir (dar baixa). Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
+    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): `criar_agendamento` com ja_atendido=true e a hora de agora; ele registra e já conclui. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
     '',
     'Proatividade:',
     '- Quando os dados mostrarem uma oportunidade (muitos horários vagos, clientes sumidos, barbeiro ocioso, estoque acabando), diga o que está acontecendo, os números, o impacto possível em R$ (estimativa) e a ação recomendada. Ex.: horários vagos à tarde + clientes há mais de 30 dias sem voltar = sugira chamar esses clientes (a mensagem é a equipe que manda).',

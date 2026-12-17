@@ -142,6 +142,7 @@ model Agendamento {
   precoCentavos           Int
   descontoCentavos        Int                  @default(0)
   status                  String               @default("agendado") // agendado | confirmado | concluido | cancelado
+  faltou                  Boolean              @default(false) // cancelado porque o cliente nao compareceu (conta como falta)
   origem                  String               @default("site") // site | balcao | ia (atendente de IA)
   observacao              String?
   // nao_exigido | pendente | pago | expirado | cancelado (cobranca do site pelo Mercado Pago)

@@ -12,7 +12,7 @@ import { Cfg } from '../services/configuracao.service';
 export interface ItemV { id: string; name: string; dur: number; price: number }
 export interface ApptV {
   id: string; clientId: string; proId: string; chosenPro: string; serviceIds: string[]; items: ItemV[];
-  date: string; time: string; dur: number; price: number; discount: number; status: string; source: string;
+  date: string; time: string; dur: number; price: number; discount: number; status: string; noShow: boolean; source: string;
   note: string | null; createdAt: string; concludedAt: string | null;
   payment: PaymentV | null;
 }
@@ -50,6 +50,7 @@ export function apptView(a: ApptRow): ApptV {
     price: reais(a.precoCentavos),
     discount: reais(a.descontoCentavos),
     status: a.status,
+    noShow: a.faltou,
     source: a.origem,
     note: a.observacao,
     createdAt: carimbo(a.criadoEm),

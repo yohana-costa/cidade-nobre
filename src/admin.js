@@ -16,7 +16,7 @@ const PERFIS = { ADMIN: 'Administrador', GERENTE: 'Gerente', OPERADOR: 'Operador
 const canManage = () => STAFF && ['ADMIN', 'GERENTE'].includes(STAFF.perfil);
 const isAdmin = () => STAFF && STAFF.perfil === 'ADMIN';
 
-const statusPill = s => `<span class="pill st-${s}">${STATUS[s]}</span>`;
+const statusPill = (s, falta) => falta ? '<span class="pill st-cancelado">Não compareceu</span>' : `<span class="pill st-${s}">${STATUS[s]}</span>`;
 function delta(cur, prev, fmt = v => v, invert = false) {
   if (prev === null || prev === undefined) return '';
   if (!prev && !cur) return `<span class="eq">sem variação</span>`;
@@ -94,7 +94,7 @@ function vDash() {
     </section>
     <section class="panel">
       <div class="panel-h"><h2>Próximos agendamentos</h2><button class="link" data-act="anav" data-id="agenda">Abrir agenda</button></div>
-      <div class="panel-b"><div class="list">${P.upcoming.length ? P.upcoming.map(a => `<button class="lrow" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.date === T ? 'hoje' : fDM(a.date)}</small></span><span style="min-width:0"><span class="nm" style="display:block">${esc(a.clientName)}${a.source === 'site' ? ' <span class="tag tag-gold">Site</span>' : a.source === 'ia' ? ' <span class="tag tag-gold">IA</span>' : ''}</span><span class="ds" style="display:block">${esc(apptLabel(a))} · ${esc(proName(a.proId))}</span></span>${statusPill(a.status)}</button>`).join('') : '<div class="empty">Nenhum agendamento futuro.</div>'}</div></div>
+      <div class="panel-b"><div class="list">${P.upcoming.length ? P.upcoming.map(a => `<button class="lrow" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.date === T ? 'hoje' : fDM(a.date)}</small></span><span style="min-width:0"><span class="nm" style="display:block">${esc(a.clientName)}${a.source === 'site' ? ' <span class="tag tag-gold">Site</span>' : a.source === 'ia' ? ' <span class="tag tag-gold">IA</span>' : ''}</span><span class="ds" style="display:block">${esc(apptLabel(a))} · ${esc(proName(a.proId))}</span></span>${statusPill(a.status, a.noShow)}</button>`).join('') : '<div class="empty">Nenhum agendamento futuro.</div>'}</div></div>
     </section>
   </div>
   <div class="grid-2 even">
@@ -151,7 +151,7 @@ function vAgenda() {
       ${pros.map(p => `<div class="tl-col" style="height:${H}px">${list.filter(a => a.proId === p.id).map(block).join('')}${nowTop !== null ? `<div class="nowline" style="top:${nowTop}px"></div>` : ''}</div>`).join('')}
     </div></div>
   </div>
-  <div class="mobile-only"><div class="ag-list">${list.length ? list.map(a => `<button class="ag-card ${UI.hl === a.id ? 'hl' : ''}" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.dur} min</small></span><span><span class="top"><span class="nm">${esc(a.clientName)}</span>${statusPill(a.status)}</span><span class="ds" style="display:block">${esc(apptLabel(a))}</span><span class="pr" style="display:block">${esc(proName(a.proId))}${a.source === 'site' ? ' · agendado pelo site' : a.source === 'ia' ? ' · agendado pela IA' : ''}</span>${a.payment ? `<span style="display:block;margin-top:4px">${payPill(a)}</span>` : ''}</span></button>`).join('') : `<div class="empty">${G.open ? 'Nenhum atendimento neste dia.' : 'Barbearia fechada neste dia.'}</div>`}</div></div>`;
+  <div class="mobile-only"><div class="ag-list">${list.length ? list.map(a => `<button class="ag-card ${UI.hl === a.id ? 'hl' : ''}" data-act="appt" data-id="${a.id}"><span class="tm">${a.time}<small>${a.dur} min</small></span><span><span class="top"><span class="nm">${esc(a.clientName)}</span>${statusPill(a.status, a.noShow)}</span><span class="ds" style="display:block">${esc(apptLabel(a))}</span><span class="pr" style="display:block">${esc(proName(a.proId))}${a.source === 'site' ? ' · agendado pelo site' : a.source === 'ia' ? ' · agendado pela IA' : ''}</span>${a.payment ? `<span style="display:block;margin-top:4px">${payPill(a)}</span>` : ''}</span></button>`).join('') : `<div class="empty">${G.open ? 'Nenhum atendimento neste dia.' : 'Barbearia fechada neste dia.'}</div>`}</div></div>`;
 }
 
 /* appointment detail modal */
@@ -177,7 +177,7 @@ function vApptModal(id) {
   }
   if (a.status === 'cancelado') acts.push(`<button class="btn btn-line" data-act="st" data-id="${a.id}" data-s="agendado">${ic('refresh')} Reativar</button>`);
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mh">
-    <div class="modal-h"><div><h3 id="mh">${esc(c.name)}</h3><p>${fDayLong(a.date).replace(/^./, x => x.toUpperCase())} · ${a.time} às ${tstr(tmin(a.time) + a.dur)} · <button class="link" data-act="client" data-id="${c.id}">Ver cliente</button></p></div><div style="display:flex;gap:8px;align-items:center">${statusPill(a.status)}<button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div></div>
+    <div class="modal-h"><div><h3 id="mh">${esc(c.name)}</h3><p>${fDayLong(a.date).replace(/^./, x => x.toUpperCase())} · ${a.time} às ${tstr(tmin(a.time) + a.dur)} · <button class="link" data-act="client" data-id="${c.id}">Ver cliente</button></p></div><div style="display:flex;gap:8px;align-items:center">${statusPill(a.status, a.noShow)}<button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div></div>
     <div class="modal-b">
       <div class="det">
         <div class="full"><small>Serviços</small><b>${a.items.map(i => `${esc(i.name)} <span class="note">(${i.dur} min)</span>`).join('<br>')}</b></div>
@@ -267,7 +267,7 @@ function vClientModal(id, L) {
     <div class="modal-b">
       <div class="cd-kpis"><div><small>Atendimentos</small><b>${s.visits}</b></div><div><small>Total gasto</small><b>${money0(s.spent)}</b></div><div><small>Ticket médio</small><b>${s.visits ? money0(s.spent / s.visits) : '-'}</b></div><div><small>Pontos</small><b style="color:var(--gold-hi)">${cb.balance}</b></div></div>
       ${code ? `<div class="callout ok">${ic('check')}<span>Código de primeiro acesso: <b style="font-size:17px;letter-spacing:.12em">${esc(code.code)}</b>. Válido por 48 horas. O cliente entra no site em Perfil, opção "Tenho um código", com o telefone ${esc(c.phone)}.${code.hasAccount ? ' Usar o código troca a senha atual dele.' : ''}</span></div>` : ''}
-      <div class="cd-sec"><h4>Agendamentos</h4><div class="mini">${ap.length ? ap.slice(0, 12).map(a => `<button data-act="appt" data-id="${a.id}"><span class="l"><b>${fDM(a.date)}/${parseD(a.date).getFullYear()} · ${a.time}</b><small>${esc(apptNames(a).join(' + '))} · ${esc(proName(a.proId, V.proNames))} · ${money(a.price)}</small></span>${statusPill(a.status)}</button>`).join('') : '<div>Nenhum agendamento.</div>'}</div>${ap.length > 12 ? `<p class="note" style="margin-top:6px">+${ap.length - 12} agendamentos anteriores</p>` : ''}</div>
+      <div class="cd-sec"><h4>Agendamentos</h4><div class="mini">${ap.length ? ap.slice(0, 12).map(a => `<button data-act="appt" data-id="${a.id}"><span class="l"><b>${fDM(a.date)}/${parseD(a.date).getFullYear()} · ${a.time}</b><small>${esc(apptNames(a).join(' + '))} · ${esc(proName(a.proId, V.proNames))} · ${money(a.price)}</small></span>${statusPill(a.status, a.noShow)}</button>`).join('') : '<div>Nenhum agendamento.</div>'}</div>${ap.length > 12 ? `<p class="note" style="margin-top:6px">+${ap.length - 12} agendamentos anteriores</p>` : ''}</div>
       <div class="cd-sec"><h4>Movimentações de pontos</h4><div class="mini">${ms.length ? ms.slice(0, 10).map(m => { const a = m.apptId && V.appts.find(x => x.id === m.apptId); const r = m.referralId && given.find(x => x.id === m.referralId); return `<div><span class="l"><b>${(MOVE[m.type] || MOVE.ajuste)[0]}</b><small>${fStamp(m.at)}${a ? ' · ' + esc(apptLabel(a)) : ''}${r ? ' · ' + esc(shortName(nm(r.referredId))) : ''}</small></span><span class="${m.points > 0 ? 'plus' : 'minus'}">${m.points > 0 ? '+' : '−'}${Math.abs(m.points)} pts</span></div>`; }).join('') : '<div>Nenhuma movimentação ainda.</div>'}</div></div>
       <div class="cd-sec"><h4>Indicações</h4><div class="mini">
         ${got ? `<div><span class="l"><b>Indicado por ${esc(nm(got.referrerId))}</b><small>${got.status === 'concluida' ? 'Primeiro atendimento concluído' : 'Aguardando primeiro atendimento'}</small></span>${got.status === 'concluida' ? statusPill('concluido') : '<span class="pill st-confirmado">Pendente</span>'}</div>` : ''}
