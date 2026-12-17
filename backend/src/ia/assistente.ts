@@ -133,7 +133,7 @@ async function servicoPorNome(v: unknown) {
 // "quem mais gastou", "quantos cortes em novembro". Roda como o papel assistente_leitura (migration
 // 20261217190000): sem usuarios, chaves, tokens, senhas nem codigos de acesso.
 const ESQUEMA = [
-  'Postgres. Nomes de coluna em camelCase entre aspas duplas. Valores em centavos (divida por 100). Datas de agendamento são texto AAAA-MM-DD e hora HH:MM; criadoEm é timestamp UTC (Brasília = UTC-3).',
+  'Postgres. Nomes de coluna em camelCase entre aspas duplas. Dinheiro: as colunas *Centavos estão em centavos; converta NO SQL e devolva em reais com alias reais (ex.: round(sum("precoCentavos" - "descontoCentavos") / 100.0, 2) AS reais). Faturamento = agendamentos com status concluido. Datas de agendamento são texto AAAA-MM-DD e hora HH:MM; criadoEm é timestamp UTC (Brasília = UTC-3).',
   'clientes(id, nome, telefone, email, codigo, "walletGoogleEm", "criadoEm") -- base de clientes cadastrados',
   'agendamentos(id, "clienteId", "profissionalId", data, hora, "duracaoMin", "precoCentavos", "descontoCentavos", status [agendado|confirmado|concluido|cancelado], faltou, origem [site|balcao|ia], "pagamentoStatus" [nao_exigido|pendente|pago|expirado|cancelado|estornado], "pagoEm", "concluidoEm", "criadoEm")',
   'agendamento_servicos(id, "agendamentoId", "servicoId", nome, "duracaoMin", "precoCentavos")',
@@ -169,7 +169,7 @@ function ferramentas(): Ferramenta[] {
             await tx.$executeRawUnsafe('SET LOCAL ROLE assistente_leitura');
             return tx.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT * FROM (${sql}) AS consulta LIMIT 50`);
           });
-          return { ok: true, linhas: jsonSeguro(linhas), obs: 'Valores em centavos: divida por 100 ao falar em R$.' };
+          return { ok: true, linhas: jsonSeguro(linhas), obs: 'Colunas com alias reais já estão em R$ (não divida de novo); só colunas cruas *Centavos estão em centavos.' };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           return { ok: false, error: /permission denied/i.test(msg) ? 'Sem permissão para essa coluna ou tabela: use só as colunas listadas, sem SELECT *.' : `A consulta deu erro: ${msg.slice(-300)}. Corrija e tente de novo.` };
