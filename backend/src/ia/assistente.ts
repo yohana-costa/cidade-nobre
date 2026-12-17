@@ -129,8 +129,53 @@ async function servicoPorNome(v: unknown) {
   return { erro: parecidos.length ? 'Achei mais de um serviço com esse nome. Pergunte qual.' : `Não achei o serviço "${v}".`, opcoes: parecidos.slice(0, 8).map((x) => x.nome) };
 }
 
+// Consulta livre (so leitura) para o que as outras ferramentas nao cobrem: "quantos clientes temos",
+// "quem mais gastou", "quantos cortes em novembro". Roda como o papel assistente_leitura (migration
+// 20261217190000): sem usuarios, chaves, tokens, senhas nem codigos de acesso.
+const ESQUEMA = [
+  'Postgres. Nomes de coluna em camelCase entre aspas duplas. Valores em centavos (divida por 100). Datas de agendamento são texto AAAA-MM-DD e hora HH:MM; criadoEm é timestamp UTC (Brasília = UTC-3).',
+  'clientes(id, nome, telefone, email, codigo, "walletGoogleEm", "criadoEm") -- base de clientes cadastrados',
+  'agendamentos(id, "clienteId", "profissionalId", data, hora, "duracaoMin", "precoCentavos", "descontoCentavos", status [agendado|confirmado|concluido|cancelado], faltou, origem [site|balcao|ia], "pagamentoStatus" [nao_exigido|pendente|pago|expirado|cancelado|estornado], "pagoEm", "concluidoEm", "criadoEm")',
+  'agendamento_servicos(id, "agendamentoId", "servicoId", nome, "duracaoMin", "precoCentavos")',
+  'servicos(id, nome, "categoriaId", "duracaoMin", "precoCentavos", visivel, ativo)  categorias(id, nome)',
+  'profissionais(id, nome, ativo, folgas int[] 0=domingo)',
+  'produtos(id, nome, "precoCentavos", "custoCentavos", quantidade, "estoqueMinimo", vitrine [casa|celular|barbearia], categoria, ativo)',
+  'movimentos_estoque(id, "produtoId", tipo [entrada|venda|ajuste], quantidade, "saldoApos", "valorCentavos", motivo, "criadoEm")',
+  'pedidos_bar(id, numero, nome, itens json, "totalCentavos", status [novo|preparando|entregue|cancelado], "clienteId", "pagamentoStatus", "criadoEm")  cardapio_itens(id, nome, categoria, "precoCentavos", ativo)',
+  'movimentos_pontos(id, "clienteId", tipo, pontos, "criadoEm")  indicacoes(id, "indicadorId", "indicadoId", status)  vouchers(id, "clienteId", titulo, "valorCentavos", status)',
+  'conversas(id, telefone, canal [whatsapp|assistente|teste], "clienteId", "nomeContato", escalonada, "ultimaMensagemEm")',
+].join('\n');
+const BLOQUEADO = /\b(usuarios|agente_ia|mensagens_conversa|pg_\w+|information_schema)\b|senha|token|segredo|codigoacesso|"codigoAcesso/i;
+const jsonSeguro = (v: unknown): unknown =>
+  typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.map(jsonSeguro)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, jsonSeguro(x)])) : v;
+
 function ferramentas(): Ferramenta[] {
   return [
+    {
+      name: 'consultar_dados',
+      description:
+        'Consulta livre no banco do sistema de gestão, SÓ LEITURA (um SELECT do Postgres), para qualquer número que as outras ferramentas não trazem: total de clientes cadastrados, clientes novos no mês, quem mais gastou, quantos atendimentos por serviço num período, ranking, etc. ' +
+        'Escreva um único SELECT (ou WITH ... SELECT) com as colunas listadas (nunca SELECT *), de preferência com count/sum/group by e LIMIT. Até 50 linhas voltam.\n' + ESQUEMA,
+      schema: z.object({ sql: z.string().min(10).max(4000), objetivo: z.string().describe('O que o dono perguntou, em uma frase') }),
+      handler: async (inp) => {
+        const sql = String(inp.sql).trim().replace(/;+\s*$/, '');
+        if (!/^(select|with)\b/i.test(sql) || sql.includes(';')) return { ok: false, error: 'Só um SELECT por vez.' };
+        if (BLOQUEADO.test(sql)) return { ok: false, error: 'Esses dados (senhas, chaves, usuários, mensagens) não podem ser consultados.' };
+        try {
+          const linhas = await prisma.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+            await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '8s'");
+            await tx.$executeRawUnsafe('SET LOCAL ROLE assistente_leitura');
+            return tx.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT * FROM (${sql}) AS consulta LIMIT 50`);
+          });
+          return { ok: true, linhas: jsonSeguro(linhas), obs: 'Valores em centavos: divida por 100 ao falar em R$.' };
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          return { ok: false, error: /permission denied/i.test(msg) ? 'Sem permissão para essa coluna ou tabela: use só as colunas listadas, sem SELECT *.' : `A consulta deu erro: ${msg.slice(-300)}. Corrija e tente de novo.` };
+        }
+      },
+    },
     {
       name: 'cadastrar_cliente',
       description: 'Cadastra um cliente novo (nome e, se tiver, telefone com DDD e e-mail). Primeiro SEM confirmado para mostrar o resumo; com o sim, de novo com confirmado=true.',
@@ -590,6 +635,8 @@ function montarPrompt(ferr: string[]) {
     '- Pergunta simples = resposta simples. Pedido de análise = análise completa.',
     '- Entenda perguntas informais e áudios transcritos sem exigir comandos. Se houver ambiguidade que muda a resposta, pergunte só o necessário.',
     '- Não concorde com tudo: se os dados mostrarem risco ou uma opção melhor, diga com respeito e com os números.',
+    '',
+    '- Qualquer número da base que as outras ferramentas não trazem (total de clientes, clientes novos, quem mais gastou, ranking, contagens por período): use `consultar_dados`. Nunca diga que o sistema não permite consultar: tente a consulta.',
     '',
     'Relatórios:',
     '- "Relatório", "como foi ontem", "como foi a semana/o mês": chame `relatorio`. Ordem: 1) resumo financeiro (faturamento de serviços, bar e produtos, ticket médio, recebido online x na barbearia, comparações em %), 2) clientes, 3) serviços, 4) barbeiros, 5) agendamentos, 6) estoque e bar, 7) mês acumulado e projeção, 8) previsão de hoje (no diário). Termine com uma análise curta e no máximo 3 recomendações práticas.',

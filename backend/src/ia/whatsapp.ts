@@ -11,6 +11,8 @@ import { linhaAgente, numeroLiberado, receberMensagem, telefoneLocal } from './a
 import { ehDono, responderDono } from './assistente';
 
 const ESPERA_MS = Number(process.env.WHATSAPP_ESPERA_MS || 6000);
+// dono: responde na hora (pedido do Joao/SMG, 17/12/2026); so junta mensagens mandadas no mesmo segundo
+const ESPERA_DONO_MS = Number(process.env.WHATSAPP_ESPERA_DONO_MS || 800);
 const PAUSA_BALOES_MS = Number(process.env.WHATSAPP_PAUSA_BALOES_MS || 1200);
 
 export const urlWebhook = () => `${config.siteUrl}/api/whatsapp/datafy`;
@@ -176,7 +178,7 @@ async function entradaDono(telefone: string, para: string, texto: string, wamid:
         await datafy.enviarTexto(l, para, t);
       }
     })().catch((e) => console.error('[assistente] envio falhou', e));
-  }, ESPERA_MS);
+  }, ESPERA_DONO_MS);
   pendentes.set(chave, { timer, wamid: wamid || '', para, nome: null });
   return true;
 }
