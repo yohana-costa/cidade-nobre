@@ -49,7 +49,8 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
     for (const v of nomes) {
       if (servicos.some((x) => x.id === v)) { ids.push(v); continue; }
       const alvo = semAcento(v);
-      const achado = servicos.find((x) => semAcento(x.nome) === alvo) || servicos.find((x) => semAcento(x.nome).includes(alvo) || alvo.includes(semAcento(x.nome)));
+      // so aceita nome exato ou trecho do nome; "corte masculino com barba" NAO vira "Corte masculino" (a barba sumia sem aviso)
+      const achado = servicos.find((x) => semAcento(x.nome) === alvo) || servicos.find((x) => semAcento(x.nome).includes(alvo));
       if (achado) ids.push(achado.id);
       else naoAchados.push(v);
     }
@@ -141,7 +142,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
         }
         if (Array.isArray(inp.servicos) && inp.servicos.length) {
           const r = await idsDeServicos(inp.servicos);
-          if (r.naoAchados.length) return { ok: false, error: `Serviço não encontrado: ${r.naoAchados.join(', ')}. Use listar_servicos.` };
+          if (r.naoAchados.length) return { ok: false, error: `Serviço não encontrado: ${r.naoAchados.join(', ')}. Use listar_servicos e mande um item por serviço, com o nome exato (ex.: ["Corte masculino", "Barba"]).` };
           ids = r.ids;
         }
         if (!ids.length) return { ok: false, error: 'Falta saber o serviço. Pergunte ao cliente o que ele quer fazer.' };
@@ -216,7 +217,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
       }),
       handler: async (inp) => {
         const r = await idsDeServicos(inp.servicos);
-        if (r.naoAchados.length || !r.ids.length) return { ok: false, error: `Serviço não encontrado: ${r.naoAchados.join(', ')}. Use listar_servicos.` };
+        if (r.naoAchados.length || !r.ids.length) return { ok: false, error: `Serviço não encontrado: ${r.naoAchados.join(', ')}. Use listar_servicos e mande um item por serviço, com o nome exato (ex.: ["Corte masculino", "Barba"]).` };
         const pro = await idDeProfissional(inp.barbeiro);
         if (!pro) return { ok: false, error: 'Barbeiro não encontrado. Use listar_barbeiros.' };
         if (!/^\d{10,11}$/.test(ctx.telefone)) return { ok: false, error: 'Telefone do cliente inválido; chame a equipe.' };

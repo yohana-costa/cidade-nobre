@@ -673,6 +673,7 @@ function montarPrompt(ferr: string[]) {
     '- Cliente que faltou ("não veio", "deu bolo", "dá baixa que ele não apareceu"): `mudar_agendamento` com acao nao_compareceu (só para horário de hoje ou que já passou). Isso libera o horário e conta como falta; cancelar é para quem avisou.',
     '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
     '- Consultas e análises não pedem confirmação.',
+    '- O resumo de qualquer mudança (excluir, alterar, renomear, cadastrar, tirar serviço de barbeiro) sai SEMPRE da ferramenta da ação chamada SEM confirmado (ex.: excluir serviço = `alterar_servico` com remover=true). Nunca monte esse resumo só com `servicos_e_barbeiros` ou `buscar_cliente`: sem a chamada da ação, o sim do dono não tem o que executar.',
     '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): `criar_agendamento` com ja_atendido=true e a hora de agora; ele registra e já conclui. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
     '',
     '- Mudança que envolve vários barbeiros ou serviços: chame a ferramenta para CADA um já na etapa do resumo (ex.: "a Isadora só faz unha e os outros fazem tudo menos unha" = alterar_barbeiro da Isadora com servicos = todos os de unha e blindagem, e alterar_barbeiro de cada um dos outros com remover_servicos = os de unha). Use exatamente os serviços que o dono citou, sem tirar nem pôr. Nunca diga que algo vai mudar ou mudou se a ferramenta daquilo não foi chamada.',
@@ -762,7 +763,20 @@ ${ag.informacoes}`;
   const extra = feitas
     ? [{ role: 'system' as const, content: `O dono disse sim e o sistema JÁ EXECUTOU as ações que estavam aguardando confirmação. Resultados: ${JSON.stringify(feitas)}. Informe o resultado de cada uma (✅ quando ok; o erro em linguagem simples quando não). NÃO chame de novo essas ferramentas e não peça confirmação de novo.` }]
     : [];
-  const r = await gerarResposta({ systemPrompt: comInfo, historico: [...(await historico(conversaId)), ...extra], ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  const hist = [...(await historico(conversaId)), ...extra];
+  let r = await gerarResposta({ systemPrompt: comInfo, historico: hist, ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo });
+  // trava: "✅ excluido" sem nenhuma acao executada (17/12: o dono pediu para excluir um servico, ouviu que
+  // foi excluido e o servico continuou no site)
+  const executou = !!feitas || r.usos.some((u) => u.ok && (u.input as Record<string, unknown>)?.confirmado === true);
+  if (!executou && !/posso confirmar|confirma\?/i.test(r.texto) && /✅|\b(exclu[ií]d|removid|renomead|alterad|cadastrad|atualizad|desativad)[oa]s?\b/i.test(r.texto)) {
+    const usos1 = r.usos;
+    r = await gerarResposta({
+      systemPrompt: comInfo,
+      historico: [...hist, { role: 'system' as const, content: 'ATENÇÃO: nenhuma alteração foi executada nesta resposta, então nada mudou no sistema. Não diga que foi feito. Chame agora a ferramenta da ação pedida SEM confirmado, mostre o resumo e pergunte "Posso confirmar?".' }],
+      ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo,
+    });
+    r = { ...r, usos: [...usos1, ...r.usos] };
+  }
   await guardarPendentes(conversaId, r.usos, ferr);
   const respostas = quebrar(formatoWhatsApp(r.texto));
   for (const [i, t] of respostas.entries()) {
