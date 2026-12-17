@@ -246,7 +246,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
               dia: dataBr(String(inp.data)), hora: String(inp.hora),
               valor: brl(servs.reduce((s, x) => s + x.precoCentavos, 0) / 100),
             },
-            instrucao: 'Mostre o resumo numa mensagem só (nome, serviço, barbeiro, dia, hora e valor) e pergunte se pode confirmar. Se o cliente ainda não disse a preferência de barbeiro, pergunte junto ("tem preferência de barbeiro ou pode ser qualquer um?"). Só com o sim chame de novo com confirmado=true.',
+            instrucao: 'AINDA NÃO ESTÁ MARCADO: diga que o horário está livre (nunca "reservado", "marcado" ou "confirmado" antes do sim). Mostre o resumo numa mensagem só (nome, serviço, barbeiro, dia, hora e valor) e pergunte se pode confirmar. Se o cliente ainda não disse a preferência de barbeiro, pergunte junto ("tem preferência de barbeiro ou pode ser qualquer um?"). Só com o sim chame de novo com confirmado=true.',
           };
         }
         if (!c && inp.nome) {
