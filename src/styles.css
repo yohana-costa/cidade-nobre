@@ -55,6 +55,9 @@ input,select,textarea{font:inherit;color:inherit}
 .btn:active{transform:scale(.985)}
 .btn-gold{background:var(--gold-grad);color:#130b02;box-shadow:inset 0 1px 0 rgba(255,236,196,.45), inset 0 -1px 0 rgba(90,55,15,.35)}
 .btn-gold:hover{filter:brightness(1.05)}
+.gwallet{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;margin:14px 0 6px;padding:13px 18px;border-radius:999px;background:#000;color:#fff;border:1px solid #3c3c3c;font:600 15px var(--sans);cursor:pointer}
+.gwallet:hover{background:#1a1a1a}.gwallet[disabled]{opacity:.7;cursor:wait}
+.gwallet-tip{margin:0 0 14px;text-align:center;font-size:12.5px;color:var(--muted)}
 .btn-gold[disabled],.btn-gold[aria-disabled="true"]{background:#2a2722;color:#77716a;box-shadow:none;cursor:not-allowed}
 .btn-line{border:1px solid var(--gold-dim);color:#dcb98a;min-height:38px;font-weight:500;font-size:14px}
 .btn-line:hover{border-color:var(--gold);background:var(--gold-faint)}

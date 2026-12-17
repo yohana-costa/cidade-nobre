@@ -114,6 +114,7 @@ model Cliente {
   senha              String? // conta do cliente (telefone + senha); nulo = sem conta
   codigoAcesso       String? // hash do codigo de primeiro acesso gerado pela equipe
   codigoAcessoExpira DateTime?
+  walletGoogleEm     DateTime? // pediu o cartao do Google Wallet (so esses sao atualizados)
   criadoEm           DateTime          @default(now())
   atualizadoEm       DateTime          @updatedAt
   agendamentos       Agendamento[]

@@ -650,6 +650,8 @@ function vClube() {
         <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${cb.goal}" aria-valuenow="${Math.min(cb.balance, cb.goal)}" aria-label="Progresso até a recompensa"><i style="width:${p}%">${p >= 16 ? `<em>${p}%</em>` : ''}</i></div>
         <div class="bar-ends"><span>${cb.balance} pts</span><span>${cb.goal} pts</span></div>
       </section>
+      ${ME.walletGoogle ? `<button class="gwallet" data-act="gwallet"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#4285F4" d="M3 7.5A3.5 3.5 0 0 1 6.5 4h11A3.5 3.5 0 0 1 21 7.5V9H3z"/><path fill="#34A853" d="M3 9h18v3H3z"/><path fill="#FBBC04" d="M3 12h18v3H3z"/><path fill="#EA4335" d="M3 15h18v1.5A3.5 3.5 0 0 1 17.5 20h-11A3.5 3.5 0 0 1 3 16.5z"/></svg><span>Salvar no Google Wallet</span></button>
+      <p class="gwallet-tip">Seu cartão do Clube fica na carteira do celular e os pontos se atualizam sozinhos.</p>` : ''}
       <section class="ben ${cb.eligible ? 'ready' : ''}">
         <span class="gift">${ic('gift')}</span>
         <div class="ben-t"><small>${cb.eligible ? 'Benefício liberado' : 'Seu próximo benefício'}</small><b>${esc(DB.benefit.title)}</b><span>Resgate com ${DB.benefit.cost} pontos</span></div>

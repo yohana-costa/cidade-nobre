@@ -11,6 +11,7 @@ router.get('/', c.minhaConta);
 router.put('/', c.atualizarDados);
 router.post('/senha', c.alterarSenha);
 router.post('/resgatar', c.resgatar);
+router.post('/google-wallet', c.googleWallet);
 router.put('/agendamentos/:id', c.alterarAgendamento);
 router.post('/agendamentos/:id/cancelar', c.cancelarAgendamento);
 export default router;

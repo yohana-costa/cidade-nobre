@@ -9,6 +9,18 @@ if (nodeEnv === 'production' && (!jwtSecret || jwtSecret.length < 24)) {
   throw new Error('JWT_SECRET ausente ou curto demais (minimo 24 caracteres) em producao.');
 }
 
+function lerCredenciaisWallet(v: string): { client_email: string; private_key: string } | null {
+  if (!v.trim()) return null;
+  try {
+    const txt = v.trim().startsWith('{') ? v : Buffer.from(v, 'base64').toString('utf8');
+    const j = JSON.parse(txt);
+    return j.client_email && j.private_key ? { client_email: j.client_email, private_key: j.private_key } : null;
+  } catch {
+    console.warn('[google-wallet] GOOGLE_WALLET_CREDENTIALS invalido: o cartao fica desligado');
+    return null;
+  }
+}
+
 export const config = {
   // so usado no desenvolvimento local (na Vercel a API roda como funcao, sem listen)
   port: Number(process.env.PORT) || 3341,
@@ -38,6 +50,12 @@ export const config = {
   datafy: {
     apiBase: (process.env.DATAFY_API_BASE || 'https://cloud.datafyapi.com.br').replace(/\/+$/, ''),
     accountToken: process.env.DATAFY_ACCOUNT_TOKEN || '',
+  },
+  // Cartao do Clube no Google Wallet. GOOGLE_WALLET_CREDENTIALS = JSON da conta de servico
+  // (inteiro ou em base64). Sem as duas variaveis o botao nao aparece no site.
+  googleWallet: {
+    issuerId: (process.env.GOOGLE_WALLET_ISSUER_ID || '').trim(),
+    credenciais: lerCredenciaisWallet(process.env.GOOGLE_WALLET_CREDENTIALS || ''),
   },
   // Mercado Pago: o app e da SMG (client_id/secret no .env); a barbearia conecta a conta
   // dela por OAuth e o dinheiro cai la. A SMG fica com a comissao (marketplace_fee).

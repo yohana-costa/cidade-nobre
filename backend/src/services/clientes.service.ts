@@ -10,6 +10,8 @@ import {
   apptInclude, apptView, clientView, moveView, refView, voucherView, club, paid, isOpenStatus, shortName, ApptV,
 } from '../lib/base';
 import { obterConfiguracao } from './configuracao.service';
+import { atualizarCartoes, walletLigado } from './google-wallet.service';
+
 
 type Tx = Prisma.TransactionClient;
 
@@ -136,13 +138,13 @@ export async function minhaConta(clienteId: string) {
   const v = await visaoCliente(clienteId);
   const names: Record<string, string> = {};
   for (const [id, n] of Object.entries(v.names)) names[id] = shortName(n);
-  return { ...v, names };
+  return { ...v, names, walletGoogle: walletLigado() };
 }
 
 /* ============ resgate (antes redeem() em core.js) ============ */
 export async function resgatar(clienteId: string) {
   const cfg = await obterConfiguracao();
-  return prisma.$transaction(async (tx) => {
+  const r = await prisma.$transaction(async (tx) => {
     // trava por cliente: dois cliques em "Confirmar resgate" nao gastam o saldo duas vezes
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'resgate:' + clienteId}))`;
     const s = await tx.movimentoPontos.aggregate({ where: { clienteId }, _sum: { pontos: true } });
@@ -154,6 +156,8 @@ export async function resgatar(clienteId: string) {
     await tx.movimentoPontos.create({ data: { clienteId, tipo: 'resgate', pontos: -cfg.redeemPoints, voucherId: v.id } });
     return { voucher: voucherView(v), balance: saldo - cfg.redeemPoints };
   });
+  atualizarCartoes([clienteId], false); // saldo baixou: atualiza o cartao sem notificar
+  return r;
 }
 
 /* ============ equipe: dados do cliente ============ */

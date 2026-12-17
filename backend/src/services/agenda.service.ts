@@ -7,6 +7,8 @@ import { DATA_RE, HORA_RE, addDays, agoraMin, dow, hoje, tmin } from '../lib/dat
 import { apptInclude, apptView, isOpenDay } from '../lib/base';
 import { Cfg, obterConfiguracao } from './configuracao.service';
 import { gerarCodigoCliente } from './clientes.service';
+import { atualizarCartoes } from './google-wallet.service';
+
 
 type Tx = Prisma.TransactionClient;
 
@@ -409,7 +411,7 @@ export async function alterarStatus(id: string, body: unknown) {
  * garantem que dois cliques simultaneos nao gerem credito duplicado.
  */
 export async function concluir(id: string) {
-  return prisma.$transaction(async (tx) => {
+  const r = await prisma.$transaction(async (tx) => {
     const trava = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM agendamentos WHERE id = ${id} FOR UPDATE`;
     if (!trava.length) throw falha(404, 'Agendamento não encontrado.');
     const a = await tx.agendamento.findUniqueOrThrow({ where: { id } });
@@ -451,6 +453,9 @@ export async function concluir(id: string) {
     const fim = await tx.agendamento.findUniqueOrThrow({ where: { id }, include: apptInclude });
     return { appt: apptView(fim), ...out };
   });
+  // cartao do Google Wallet de quem ganhou pontos (o cliente e, se for o caso, quem indicou)
+  atualizarCartoes([r.points > 0 ? r.appt.clientId : null, r.referral && r.referral.points > 0 ? r.referral.referrerId : null]);
+  return r;
 }
 
 /* ============ pagamento aprovado depois que o horario expirou ============ */

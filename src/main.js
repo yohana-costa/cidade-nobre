@@ -416,6 +416,12 @@ document.addEventListener('click', async e => {
       case 'rule': openLayer({ kind: 'rule', id: D.rule }); break;
       case 'move': openLayer({ kind: 'move', id: D.id }); break;
       case 'redeem-ask': openLayer({ kind: 'redeem' }); break;
+      case 'gwallet': {
+        const done = busy(t, 'Gerando seu cartão…');
+        try { const r = await API.post('/conta/google-wallet', {}, 'client'); window.location.href = r.url; }
+        catch (err) { done(); toast(err.message, 'alert'); }
+        break;
+      }
       case 'redeem': {
         const done = busy(t, 'Resgatando…');
         try { await API.post('/conta/resgatar', {}, 'client'); await loadMe(); closeLayer(); render(true); toast(`Resgate registrado: ${DB.benefit.title} disponível para o próximo atendimento.`, 'gift'); }
