@@ -161,8 +161,12 @@ const ESQUEMA = [
   'pedidos_bar(id, numero, nome, itens json, "totalCentavos", status [novo|preparando|entregue|cancelado], "clienteId", "pagamentoStatus", "criadoEm")  cardapio_itens(id, nome, categoria, "precoCentavos", ativo)',
   'movimentos_pontos(id, "clienteId", tipo, pontos, "criadoEm")  indicacoes(id, "indicadorId", "indicadoId", status)  vouchers(id, "clienteId", titulo, "valorCentavos", status)',
   'conversas(id, telefone, canal [whatsapp|assistente|teste], "clienteId", "nomeContato", escalonada, "ultimaMensagemEm")',
+  'mensagens_whatsapp(id, "conversaId", telefone, "nomeContato", "clienteId", autor [CLIENTE|IA|HUMANO], texto, "criadoEm") -- USE ESTA para mensagens do WhatsApp de clientes (CLIENTE = o cliente escreveu). mensagens_conversa tem também o assistente do dono e os testes.',
+  'usuarios(id, nome, email, perfil, ativo, "criadoEm") -- quem tem login na gestão (equipe). Barbeiro da agenda é profissionais.',
+  'configuracoes, cardapio_itens, agente_ia (sem as chaves): para outras colunas consulte information_schema.columns',
 ].join('\n');
-const BLOQUEADO = /\b(usuarios|agente_ia|mensagens_conversa|pg_\w+|information_schema)\b|senha|token|segredo|codigoacesso|"codigoAcesso/i;
+// so leitura e o banco que garante (papel assistente_leitura + READ ONLY); aqui so tira catalogo do Postgres
+const BLOQUEADO = /\bpg_\w+/i;
 const jsonSeguro = (v: unknown): unknown =>
   typeof v === 'bigint' ? Number(v) : v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.map(jsonSeguro)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, jsonSeguro(x)])) : v;
@@ -173,7 +177,7 @@ function ferramentas(): Ferramenta[] {
       name: 'consultar_dados',
       description:
         'Consulta livre no banco do sistema de gestão, SÓ LEITURA (um SELECT do Postgres), para qualquer número que as outras ferramentas não trazem: total de clientes cadastrados, clientes novos no mês, quem mais gastou, quantos atendimentos por serviço num período, ranking, etc. ' +
-        'Escreva um único SELECT (ou WITH ... SELECT) com as colunas listadas (nunca SELECT *), de preferência com count/sum/group by e LIMIT. Até 50 linhas voltam.\n' + ESQUEMA,
+        'Escreva um único SELECT (ou WITH ... SELECT). Pode ler qualquer tabela e coluna, menos senhas e chaves; se não souber a coluna, consulte information_schema.columns (table_schema = \'public\'). Prefira count/sum/group by. Até 200 linhas voltam.\n' + ESQUEMA,
       schema: z.object({ sql: z.string().min(10).max(4000), objetivo: z.string().describe('O que o dono perguntou, em uma frase') }),
       handler: async (inp) => {
         const sql = String(inp.sql).trim().replace(/;+\s*$/, '');
@@ -184,12 +188,12 @@ function ferramentas(): Ferramenta[] {
             await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
             await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '8s'");
             await tx.$executeRawUnsafe('SET LOCAL ROLE assistente_leitura');
-            return tx.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT * FROM (${sql}) AS consulta LIMIT 50`);
+            return tx.$queryRawUnsafe<Record<string, unknown>[]>(`SELECT * FROM (${sql}) AS consulta LIMIT 200`);
           });
           return { ok: true, linhas: jsonSeguro(linhas), obs: 'Colunas com alias reais já estão em R$ (não divida de novo); só colunas cruas *Centavos estão em centavos.' };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          return { ok: false, error: /permission denied/i.test(msg) ? 'Sem permissão para essa coluna ou tabela: use só as colunas listadas, sem SELECT *.' : `A consulta deu erro: ${msg.slice(-300)}. Corrija e tente de novo.` };
+          return { ok: false, error: /permission denied/i.test(msg) ? 'Essa coluna é de senha ou chave e não pode ser lida. Liste as colunas que precisa (sem SELECT * nessa tabela).' : `A consulta deu erro: ${msg.slice(-300)}. Corrija e tente de novo.` };
         }
       },
     },
