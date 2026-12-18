@@ -638,9 +638,10 @@ document.addEventListener('click', async e => {
       /* ---- atendente IA ---- */
       case 'iatab': UI.iaTab = D.k; UI.iaErr = null; saveUI(); if (D.k === 'conversas') invalidate('ia-conv'); render(true); if (D.k === 'teste') iaLoadChat(); break;
       case 'ia-send': { e.preventDefault(); await iaSend(); break; }
+      case 'ia-quem': { UI.iaDono = D.k === '1'; IA_CHAT = null; saveUI(); render(true); iaLoadChat(); break; }
       case 'ia-reset': {
-        const tel = (UI.iaTel || '').replace(/\D/g, '');
-        try { await API.del(`/gestao/atendente-ia/teste/${tel}`, 'staff'); IA_CHAT = null; render(true); toast('Conversa de teste apagada. Pode começar de novo.'); }
+        const tel = iaTelTeste();
+        try { await API.del(`/gestao/atendente-ia/teste/${tel}${UI.iaDono ? '?dono=1' : ''}`, 'staff'); IA_CHAT = null; render(true); toast('Conversa de teste apagada. Pode começar de novo.'); }
         catch (err) { toast(err.message, 'alert'); }
         break;
       }
@@ -1031,11 +1032,11 @@ async function mountCard() {
 
 /* ============ atendente IA: chat de teste ============ */
 async function iaLoadChat() {
-  const tel = (UI.iaTel || '').replace(/\D/g, '');
+  const tel = iaTelTeste();
   if (tel.length < 10 || IA_SENDING) return;
   try {
-    const c = await API.get(`/gestao/atendente-ia/teste/${tel}`, 'staff');
-    if ((UI.iaTel || '').replace(/\D/g, '') !== tel) return;
+    const c = await API.get(`/gestao/atendente-ia/teste/${tel}${UI.iaDono ? '?dono=1' : ''}`, 'staff');
+    if (iaTelTeste() !== tel) return;
     IA_CHAT = c || { telefone: tel, mensagens: [] };
     if (UI.mode === 'admin' && UI.admin === 'atendente') { iaPaintChat(); }
   } catch (e) { /* mostra vazio */ }
@@ -1057,7 +1058,7 @@ function iaPaintChat() {
 async function iaSend() {
   const el = document.getElementById('ia-txt');
   const texto = el ? el.value.trim() : '';
-  const tel = (UI.iaTel || '').replace(/\D/g, '');
+  const tel = iaTelTeste();
   if (!texto) return;
   if (tel.length < 10) { toast('Informe o telefone do cliente do teste (DDD + número).', 'alert'); document.getElementById('ia-tel')?.focus(); return; }
   if (IA_SENDING) return;
@@ -1065,9 +1066,9 @@ async function iaSend() {
   if (!IA_CHAT || IA_CHAT.telefone !== tel) IA_CHAT = { telefone: tel, mensagens: [] };
   iaPaintChat();
   try {
-    const r = await API.post('/gestao/atendente-ia/teste', { telefone: tel, texto }, 'staff');
+    const r = await API.post('/gestao/atendente-ia/teste', { telefone: tel, texto, ...(UI.iaDono ? { dono: true } : {}) }, 'staff');
     IA_CHAT = r.conversa;
-    if (r.ferramentas.some(f => ['criar_agendamento', 'remarcar_agendamento', 'cancelar_agendamento'].includes(f.nome) && f.ok)) { adminChanged(); toast('O atendente mexeu na agenda. Confira em Agenda.', 'calendar'); }
+    if (r.ferramentas.some(f => ['criar_agendamento', 'remarcar_agendamento', 'cancelar_agendamento', 'corrigir_atendimento', 'mudar_agendamento', 'cadastrar_servico', 'alterar_servico'].includes(f.nome) && f.ok)) { adminChanged(); toast('O atendente mexeu na agenda. Confira em Agenda.', 'calendar'); }
   } catch (err) {
     IA_CHAT.mensagens = [...IA_CHAT.mensagens, { autor: 'SISTEMA', texto: `Não foi possível responder: ${err.message}`, em: '' }];
     const el2 = document.getElementById('ia-txt'); if (el2) el2.value = texto;

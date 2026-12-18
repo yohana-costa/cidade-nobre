@@ -921,7 +921,7 @@ async function executarPendentes(conversaId: string, ferr: Ferramenta[]) {
     const f = ferr.find((x) => x.name === a.name);
     if (!f) continue;
     try {
-      resultados.push({ ferramenta: a.name, resultado: await f.handler({ ...a.input, confirmado: true }) });
+      resultados.push({ ferramenta: a.name, resultado: await f.handler({ ...a.input, confirmado: true, __simDoDono: true }) });
     } catch (e) {
       resultados.push({ ferramenta: a.name, resultado: { ok: false, error: erroDe(e) } });
     }
@@ -951,12 +951,17 @@ export async function textoRelatorioAutomatico(tipos: TipoRelatorio[]) {
 // atendimento ja concluido (tira faturamento e pontos); esses pedem UMA confirmacao.
 const PERIGOSO = (nome: string, inp: Record<string, unknown>) =>
   (nome === 'alterar_servico' && !!inp.remover) || (nome === 'alterar_produto' && !!inp.desativar) || (nome === 'alterar_barbeiro' && inp.acao === 'desativar');
+const SIM_DONO = '__simDoDono';
 function executaDireto(ferr: Ferramenta[]): Ferramenta[] {
   return ferr.map((f) => (!('confirmado' in f.schema.shape) ? f : {
     ...f,
     handler: async (inp: Record<string, unknown>) => {
+      // so o "sim" do dono confirma (executarPendentes marca SIM_DONO); confirmado vindo do modelo nao vale,
+      // senao o perigoso (cancelar concluido) passava sem perguntar (teste de 18/12)
+      if (inp[SIM_DONO]) { delete inp[SIM_DONO]; return f.handler({ ...inp, confirmado: true }); }
+      delete inp.confirmado;
       // mesmo objeto que vai para os usos: marcado como executado, o "sim" seguinte nao repete a acao
-      const direto = inp.confirmado !== true && !PERIGOSO(f.name, inp);
+      const direto = !PERIGOSO(f.name, inp);
       if (direto) Object.assign(inp, { confirmado: true, direto: true });
       const r = await f.handler(inp);
       if (direto && (r as { precisaConfirmar?: boolean })?.precisaConfirmar) { delete inp.confirmado; delete inp.direto; }

@@ -749,17 +749,21 @@ function iaBubbles(msgs) {
 function iaText(t) {
   return esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
 }
+// telefone do teste: no modo dono e um numero ficticio fixo (conversa com o assistente de gestao)
+const IA_TEL_DONO = '00000000000';
+function iaTelTeste() { return UI.iaDono ? IA_TEL_DONO : (UI.iaTel || '').replace(/\D/g, ''); }
 function vIaTeste(C) {
-  const tel = UI.iaTel || '';
+  const tel = iaTelTeste();
   const semChave = !C.chaveConfigurada && !C.chavePlataforma;
   const msgs = IA_CHAT && IA_CHAT.telefone === tel.replace(/\D/g, '') ? IA_CHAT.mensagens : [];
   if (!IA_CHAT && tel.length >= 10) setTimeout(iaLoadChat);
-  return `<section class="panel"><div class="panel-h"><h2>Testar o atendente</h2><div class="r">${msgs.length ? `<button class="btn btn-ghost btn-sm" data-act="ia-reset">${ic('refresh')} Recomeçar</button>` : ''}</div></div><div class="panel-b">
+  return `<section class="panel"><div class="panel-h"><h2>${UI.iaDono ? 'Testar o assistente de gestão' : 'Testar o atendente'}</h2><div class="r">${msgs.length ? `<button class="btn btn-ghost btn-sm" data-act="ia-reset">${ic('refresh')} Recomeçar</button>` : ''}</div></div><div class="panel-b">
     ${semChave ? `<div class="callout gold" style="margin-top:0">${ic('info')}<span>Falta a chave da OpenAI. Cadastre em Configuração${isAdmin() ? '' : ' (somente administrador)'} para o atendente responder.</span></div>` : ''}
-    <p class="note" style="margin:0 0 12px">Converse como se fosse um cliente no WhatsApp. O telefone identifica o cliente: use o de alguém cadastrado para testar com histórico e pontos. Os agendamentos feitos aqui são de verdade; cancele depois na Agenda.</p>
-    <form class="form" id="ia-tel-form" style="margin:0 0 12px" novalidate><div class="fld" style="max-width:260px"><label for="ia-tel">Telefone do cliente no teste</label><input id="ia-tel" inputmode="tel" placeholder="(11) 99999-0000" value="${esc(tel ? fmtPhone(tel) : '')}" data-act="ia-tel"></div></form>
-    <div class="ia-chat" id="ia-chat">${msgs.length ? iaBubbles(msgs) : '<div class="ia-empty">Mande uma mensagem como cliente, por exemplo: "fala, tem horário amanhã à tarde pra corte?"</div>'}${IA_SENDING ? `${IA_PENDING ? `<div class="ia-msg me"><div class="b">${iaText(IA_PENDING)}</div></div>` : ''}<div class="ia-msg ai"><div class="b typing"><span></span><span></span><span></span></div></div>` : ''}</div>
-    <form class="ia-send" id="ia-form" novalidate><textarea id="ia-txt" class="ta" rows="1" placeholder="Escreva como cliente…" ${IA_SENDING ? 'disabled' : ''}></textarea><button class="btn btn-gold" data-act="ia-send" ${IA_SENDING ? 'disabled' : ''}>${ic('right')}<span class="sr">Enviar</span></button></form>
+    <div class="seg2" style="margin:0 0 12px">${[['0', 'Como cliente'], ['1', 'Como dono (gestão)']].map(([k, l]) => `<button class="${(UI.iaDono ? '1' : '0') === k ? 'on' : ''}" data-act="ia-quem" data-k="${k}">${l}</button>`).join('')}</div>
+    ${UI.iaDono ? `<p class="note" style="margin:0 0 12px">Fale como o dono ou o barbeiro falam no WhatsApp de gestão: lançar comanda, corrigir atendimento, cadastrar serviço, relatório. Nada é enviado no WhatsApp, mas o que for lançado aqui é de verdade; desfaça depois pelo próprio assistente ou pela Agenda.</p>` : `<p class="note" style="margin:0 0 12px">Converse como se fosse um cliente no WhatsApp. O telefone identifica o cliente: use o de alguém cadastrado para testar com histórico e pontos. Os agendamentos feitos aqui são de verdade; cancele depois na Agenda.</p>`}
+    ${UI.iaDono ? '' : `<form class="form" id="ia-tel-form" style="margin:0 0 12px" novalidate><div class="fld" style="max-width:260px"><label for="ia-tel">Telefone do cliente no teste</label><input id="ia-tel" inputmode="tel" placeholder="(11) 99999-0000" value="${esc(tel ? fmtPhone(tel) : '')}" data-act="ia-tel"></div></form>`}
+    <div class="ia-chat" id="ia-chat">${msgs.length ? iaBubbles(msgs) : `<div class="ia-empty">${UI.iaDono ? 'Mande uma ordem como dono, por exemplo: "lança o Tom às 10h com o Rafael, penteado, já atendido"' : 'Mande uma mensagem como cliente, por exemplo: "fala, tem horário amanhã à tarde pra corte?"'}</div>`}${IA_SENDING ? `${IA_PENDING ? `<div class="ia-msg me"><div class="b">${iaText(IA_PENDING)}</div></div>` : ''}<div class="ia-msg ai"><div class="b typing"><span></span><span></span><span></span></div></div>` : ''}</div>
+    <form class="ia-send" id="ia-form" novalidate><textarea id="ia-txt" class="ta" rows="1" placeholder="${UI.iaDono ? 'Escreva como dono…' : 'Escreva como cliente…'}" ${IA_SENDING ? 'disabled' : ''}></textarea><button class="btn btn-gold" data-act="ia-send" ${IA_SENDING ? 'disabled' : ''}>${ic('right')}<span class="sr">Enviar</span></button></form>
     ${IA_CHAT && IA_CHAT.pausadaAte ? `<div class="callout gold">${ic('info')}<span>${IA_CHAT.escalonada ? 'O atendente chamou a equipe' : 'A equipe assumiu'}: a IA fica em silêncio até ${esc(IA_CHAT.pausadaAte.slice(11))}. <button class="link" data-act="ia-devolver" data-id="${IA_CHAT.id}">Devolver para a IA agora</button></span></div>` : ''}
   </div></section>`;
 }
