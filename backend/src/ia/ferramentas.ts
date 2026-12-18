@@ -1,5 +1,6 @@
 // Ferramentas do atendente de IA: a unica fonte de informacao dele e o sistema da barbearia.
 // Mesma logica do Agente de Atendimento do SMG Agendamentos, ligada na agenda da Cidade Nobre.
+import { precosComCombo } from '../lib/combo';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { config } from '../config/env';
@@ -105,7 +106,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
         return {
           ok: true,
           ...(termos.length ? {} : { aviso: 'Lista completa: não mande tudo para o cliente; mostre só o que interessa a ele.' }),
-          servicos: lista.map((s) => ({ id: s.id, nome: s.nome, categoria: s.categoria.nome, descricao: s.descricao || undefined, preco: brl(reais(s.precoCentavos)), duracaoMin: s.duracaoMin, barbeiros: s.profissionais.map((p) => p.nome) })),
+          servicos: lista.map((s) => ({ id: s.id, nome: s.nome, categoria: s.categoria.nome, descricao: s.descricao || undefined, preco: brl(reais(s.precoCentavos)), ...(s.precoComCorteCentavos != null ? { precoJuntoComCorte: brl(reais(s.precoComCorteCentavos)) } : {}), duracaoMin: s.duracaoMin, barbeiros: s.profissionais.map((p) => p.nome) })),
         };
       },
     },
@@ -236,7 +237,10 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
           };
         }
         if (!inp.confirmado) {
-          const servs = await prisma.servico.findMany({ where: { id: { in: r.ids } }, select: { nome: true, precoCentavos: true } });
+          const servs0 = await prisma.servico.findMany({ where: { id: { in: r.ids } }, select: { id: true, nome: true, precoCentavos: true, precoComCorteCentavos: true } });
+          const servs = r.ids.map((id) => servs0.find((x) => x.id === id)!).filter(Boolean);
+          // combo: barba com corte sai pelo preco de combo (igual ao que a agenda grava)
+          const precos = precosComCombo(servs);
           const nomesPro = await nomesDosPros();
           return {
             ok: true, precisaConfirmar: true,
@@ -245,7 +249,7 @@ export function criarFerramentas(ctx: Contexto): Ferramenta[] {
               servicos: servs.map((s) => s.nome).join(' + '),
               barbeiro: pro === 'any' ? 'sem preferência (o sistema escolhe um livre)' : nomesPro.get(pro),
               dia: dataBr(String(inp.data)), hora: String(inp.hora),
-              valor: brl(servs.reduce((s, x) => s + x.precoCentavos, 0) / 100),
+              valor: brl(precos.reduce((s, x) => s + x, 0) / 100),
             },
             instrucao: 'AINDA NÃO ESTÁ MARCADO: diga que o horário está livre (nunca "reservado", "marcado" ou "confirmado" antes do sim). Mostre o resumo numa mensagem só (nome, serviço, barbeiro, dia, hora e valor) e pergunte se pode confirmar. Se o cliente ainda não disse a preferência de barbeiro, pergunte junto ("tem preferência de barbeiro ou pode ser qualquer um?"). Só com o sim chame de novo com confirmado=true.',
           };

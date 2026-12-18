@@ -8,6 +8,7 @@ import { apptInclude, apptView, isOpenDay } from '../lib/base';
 import { Cfg, obterConfiguracao } from './configuracao.service';
 import { gerarCodigoCliente } from './clientes.service';
 import { atualizarCartoes } from './google-wallet.service';
+import { precosComCombo } from '../lib/combo';
 
 
 type Tx = Prisma.TransactionClient;
@@ -18,7 +19,7 @@ interface Ctx {
   T: string;
   nowMin: number;
   pros: { id: string; services: string[]; off: number[] }[];
-  svc: Map<string, { dur: number; price: number; name: string }>;
+  svc: Map<string, { dur: number; price: number; name: string; combo: number | null }>;
   appts: { id: string; proId: string; date: string; time: string; dur: number }[]; // so nao cancelados
 }
 
@@ -32,7 +33,7 @@ async function montarCtx(db: Tx | typeof prisma, de: string, ate: string, cfg?: 
   return {
     cfg: c, T: hoje(), nowMin: agoraMin(),
     pros: pros.map((p) => ({ id: p.id, services: p.servicos.map((s) => s.id), off: p.folgas })),
-    svc: new Map(servicos.map((s) => [s.id, { dur: s.duracaoMin, price: s.precoCentavos, name: s.nome }])),
+    svc: new Map(servicos.map((s) => [s.id, { dur: s.duracaoMin, price: s.precoCentavos, name: s.nome, combo: s.precoComCorteCentavos }])),
     appts: ags.map((a) => ({ id: a.id, proId: a.profissionalId, date: a.data, time: a.hora, dur: a.duracaoMin })),
   };
 }
@@ -159,6 +160,9 @@ interface Reserva {
   ignore?: string | null;
   equipe?: boolean;
   publico?: boolean; // site: so servicos visiveis e horarios da grade
+  // comanda da equipe (atendimento ja feito): entra em qualquer horario, sem conferir agenda,
+  // expediente, folga ou quem faz o servico ("pulseira VIP" pedida pela equipe em 17/12/2026)
+  livre?: boolean;
 }
 
 async function validarReserva(tx: Tx, r: Reserva) {
@@ -172,6 +176,11 @@ async function validarReserva(tx: Tx, r: Reserva) {
     if (vis !== r.serviceIds.length) throw falha(400, 'Serviço indisponível. Atualize a página e escolha de novo.');
     if (r.date > addDays(ctx.T, 60)) throw falha(400, 'Agendamentos abrem com até 60 dias de antecedência.');
   }
+  if (r.livre) {
+    const pid = r.proId !== 'any' ? r.proId : (ctx.pros.find((p) => canDo(ctx, p.id, r.serviceIds)) || ctx.pros[0])?.id;
+    if (!pid || !ctx.pros.some((p) => p.id === pid)) throw falha(400, 'Profissional indisponível.');
+    return { pro: pid, ...itensComPreco(ctx, r.serviceIds), cfg: ctx.cfg };
+  }
   if (!r.equipe && r.date < ctx.T) throw falha(400, 'Escolha uma data a partir de hoje.');
   if (!isOpenDay(ctx.cfg, r.date)) throw falha(400, 'A barbearia não abre neste dia.');
   if (r.proId !== 'any' && !ctx.pros.some((p) => p.id === r.proId)) throw falha(400, 'Profissional indisponível.');
@@ -179,16 +188,19 @@ async function validarReserva(tx: Tx, r: Reserva) {
   const livre = !!r.publico && !ctx.cfg.slotTimes.includes(r.time);
   const pro = slotFree(ctx, r.date, r.time, r.proId, r.serviceIds, r.ignore, !!r.equipe, livre);
   if (!pro) throw falha(409, 'Esse horário acabou de ficar indisponível. Escolha outro horário.');
-  const itens = r.serviceIds.map((id, ordem) => {
-    const s = ctx.svc.get(id)!;
-    return { servicoId: id, nome: s.name, duracaoMin: s.dur, precoCentavos: s.price, ordem };
+  return { pro, ...itensComPreco(ctx, r.serviceIds), cfg: ctx.cfg };
+}
+
+// itens congelados no agendamento, com o preco de combo (barba com corte) ja aplicado
+function itensComPreco(ctx: Ctx, serviceIds: string[]) {
+  const base = serviceIds.map((id) => {
+    const s = ctx.svc.get(id);
+    if (!s) throw falha(400, 'Serviço indisponível. Atualize a página e escolha de novo.');
+    return { id, nome: s.name, precoCentavos: s.price, precoComCorteCentavos: s.combo, dur: s.dur };
   });
-  return {
-    pro, itens,
-    dur: itens.reduce((t, i) => t + i.duracaoMin, 0),
-    preco: itens.reduce((t, i) => t + i.precoCentavos, 0),
-    cfg: ctx.cfg,
-  };
+  const precos = precosComCombo(base);
+  const itens = base.map((s, ordem) => ({ servicoId: s.id, nome: s.nome, duracaoMin: s.dur, precoCentavos: precos[ordem], ordem }));
+  return { itens, dur: itens.reduce((t, i) => t + i.duracaoMin, 0), preco: itens.reduce((t, i) => t + i.precoCentavos, 0) };
 }
 
 const onlyDigits = (s: string) => String(s || '').replace(/\D/g, '');
@@ -333,7 +345,8 @@ export async function cancelarDoCliente(id: string, clienteId: string) {
 /* ============ equipe: registrar atendimento de balcao / WhatsApp ============ */
 export const agendamentoEquipeSchema = z.object({
   clientId: z.string().optional().nullable(),
-  name: nomeSchema.optional(),
+  // equipe: apelido curto vale ("FB")
+  name: z.string().trim().min(2, 'Informe o nome do cliente (2 letras ou mais).').max(80).optional(),
   // agendamento manual: telefone opcional (campo vazio = cliente sem telefone)
   phone: z.preprocess((v) => (typeof v === 'string' && !v.replace(/\D/g, '') ? undefined : v), telefoneSchema.optional()),
   email: emailSchema,
@@ -342,13 +355,16 @@ export const agendamentoEquipeSchema = z.object({
   date: z.string().regex(DATA_RE, 'Data inválida.'),
   time: z.string().regex(HORA_RE, 'Horário inválido.'),
   note: z.string().trim().max(300).optional(),
+  // comanda: atendimento ja feito, entra em qualquer horario e ja sai concluido
+  done: z.boolean().optional(),
 });
 
 export async function agendarEquipe(body: unknown) {
   const d = agendamentoEquipeSchema.parse(body);
   if (d.proId === 'any') throw falha(400, 'Escolha o profissional.');
-  return prisma.$transaction(async (tx) => {
-    const v = await validarReserva(tx, { serviceIds: d.serviceIds, proId: d.proId, date: d.date, time: d.time, equipe: true });
+  if (d.done && d.date > hoje()) throw falha(400, 'Atendimento já feito precisa ser de hoje ou de um dia que passou.');
+  const a = await prisma.$transaction(async (tx) => {
+    const v = await validarReserva(tx, { serviceIds: d.serviceIds, proId: d.proId, date: d.date, time: d.time, equipe: true, livre: !!d.done });
     let clienteId = d.clientId || null;
     if (clienteId) {
       const c = await tx.cliente.findUnique({ where: { id: clienteId } });
@@ -371,6 +387,8 @@ export async function agendarEquipe(body: unknown) {
     });
     return apptView(a);
   });
+  if (d.done) return (await concluir(a.id)).appt;
+  return a;
 }
 
 /* ============ equipe: status e conclusao ============ */
@@ -457,6 +475,90 @@ export async function concluir(id: string) {
   // cartao do Google Wallet de quem ganhou pontos (o cliente e, se for o caso, quem indicou)
   atualizarCartoes([r.points > 0 ? r.appt.clientId : null, r.referral && r.referral.points > 0 ? r.referral.referrerId : null]);
   return r;
+}
+
+/* ============ equipe: corrigir atendimento (inclusive ja concluido) ============ */
+// Pedido da equipe (17/12/2026): lancamento errado de comanda tem que poder ser corrigido depois de
+// concluido. Troca servicos (preco refeito com o combo), valor final, observacao, dia, hora e
+// barbeiro, ou cancela; os pontos do cliente acompanham o valor novo.
+export const correcaoSchema = z.object({
+  serviceIds: idsSchema.optional(),
+  finalPrice: z.number().min(0, 'Valor final não pode ser negativo.').max(20000).optional(),
+  note: z.string().trim().max(300).optional(),
+  date: z.string().regex(DATA_RE, 'Data inválida.').optional(),
+  time: z.string().regex(HORA_RE, 'Horário inválido.').optional(),
+  proId: z.string().min(1).optional(),
+  cancel: z.boolean().optional(),
+});
+
+export async function corrigirAtendimento(id: string, body: unknown) {
+  const d = correcaoSchema.parse(body);
+  const r = await prisma.$transaction(async (tx) => {
+    const trava = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM agendamentos WHERE id = ${id} FOR UPDATE`;
+    if (!trava.length) throw falha(404, 'Agendamento não encontrado.');
+    const a = await tx.agendamento.findUniqueOrThrow({ where: { id }, include: { itens: true } });
+    const concluido = a.status === 'concluido';
+    const cfg = await obterConfiguracao();
+
+    if (d.cancel) {
+      if (a.status === 'cancelado') throw falha(409, 'Esse atendimento já está cancelado.');
+      if (concluido) await desfazerCreditos(tx, a.id, a.clienteId);
+      const up = await tx.agendamento.update({
+        where: { id },
+        data: { status: 'cancelado', descontoCentavos: 0, ...(a.pagamentoStatus === 'pendente' ? { pagamentoStatus: 'cancelado' } : {}), ...(d.note !== undefined ? { observacao: d.note || null } : {}) },
+        include: apptInclude,
+      });
+      return { appt: apptView(up), clientes: [a.clienteId] };
+    }
+
+    let preco = a.precoCentavos, dur = a.duracaoMin;
+    if (d.serviceIds) {
+      const ctx = await montarCtx(tx, a.data, a.data, cfg);
+      const v = itensComPreco(ctx, d.serviceIds);
+      await tx.agendamentoServico.deleteMany({ where: { agendamentoId: id } });
+      await tx.agendamentoServico.createMany({ data: v.itens.map((i) => ({ ...i, agendamentoId: id })) });
+      preco = v.preco; dur = v.dur;
+    }
+    let desconto = d.serviceIds ? Math.min(a.descontoCentavos, preco) : a.descontoCentavos;
+    if (d.finalPrice !== undefined) {
+      const final = Math.round(d.finalPrice * 100);
+      // valor acima da soma dos servicos (acrescimo): vira o preco do atendimento
+      if (final > preco) { preco = final; desconto = 0; } else desconto = preco - final;
+    }
+    if (d.proId && !(await tx.profissional.findUnique({ where: { id: d.proId } }))) throw falha(400, 'Profissional não encontrado.');
+    await tx.agendamento.update({
+      where: { id },
+      data: {
+        precoCentavos: preco, duracaoMin: dur, descontoCentavos: desconto,
+        ...(d.note !== undefined ? { observacao: d.note || null } : {}),
+        ...(d.date ? { data: d.date } : {}), ...(d.time ? { hora: d.time } : {}),
+        ...(d.proId ? { profissionalId: d.proId, profissionalEscolhidoId: d.proId } : {}),
+      },
+    });
+    // concluido: os pontos do atendimento passam a valer o valor novo
+    if (concluido) {
+      const pontos = Math.floor(((preco - desconto) * cfg.pointsPerReal) / 100);
+      const mov = await tx.movimentoPontos.findFirst({ where: { tipo: 'servico', agendamentoId: id } });
+      if (mov && pontos > 0) await tx.movimentoPontos.update({ where: { id: mov.id }, data: { pontos } });
+      else if (mov) await tx.movimentoPontos.delete({ where: { id: mov.id } });
+      else if (pontos > 0) await tx.movimentoPontos.create({ data: { clienteId: a.clienteId, tipo: 'servico', pontos, agendamentoId: id } });
+    }
+    const fim = await tx.agendamento.findUniqueOrThrow({ where: { id }, include: apptInclude });
+    return { appt: apptView(fim), clientes: concluido ? [a.clienteId] : [] };
+  });
+  if (r.clientes.length) atualizarCartoes(r.clientes);
+  return { appt: r.appt };
+}
+
+// cancelar um concluido: tira os pontos do atendimento, devolve o beneficio usado e desfaz a indicacao
+async function desfazerCreditos(tx: Tx, agendamentoId: string, clienteId: string) {
+  await tx.movimentoPontos.deleteMany({ where: { tipo: 'servico', agendamentoId } });
+  await tx.voucher.updateMany({ where: { agendamentoUsoId: agendamentoId, status: 'utilizado' }, data: { status: 'disponivel', agendamentoUsoId: null, usadoEm: null } });
+  const rf = await tx.indicacao.findFirst({ where: { agendamentoId, indicadoId: clienteId, status: 'concluida' } });
+  if (rf) {
+    await tx.movimentoPontos.deleteMany({ where: { tipo: 'indicacao', indicacaoId: rf.id } });
+    await tx.indicacao.update({ where: { id: rf.id }, data: { status: 'pendente', agendamentoId: null, concluidaEm: null } });
+  }
 }
 
 /* ============ pagamento aprovado depois que o horario expirou ============ */

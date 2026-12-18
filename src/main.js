@@ -49,6 +49,7 @@ function renderLayer() {
   if (L.kind === 'menu') inner = vMenu();
   else if (L.kind === 'amenu') inner = vAdminMenu();
   else if (L.kind === 'appt') inner = vApptModal(L.id);
+  else if (L.kind === 'appt-fix') inner = vApptFix(L);
   else if (L.kind === 'ia-conv') inner = vIaConvModal(L.id);
   else if (L.kind === 'client') inner = vClientModal(L.id, L);
   else if (L.kind === 'svc-edit') inner = vSvcEdit(L.id, L);
@@ -551,10 +552,39 @@ document.addEventListener('click', async e => {
       }
       case 'svc-new': openLayer({ kind: 'svc-edit', id: null }); break;
       case 'svc-edit': openLayer({ kind: 'svc-edit', id: D.id }); break;
+      case 'appt-fix': openLayer({ kind: 'appt-fix', id: D.id }); break;
+      case 'appt-fix-ask': LAYER.confirmCancel = true; renderLayer(); break;
+      case 'appt-fix-nocancel': LAYER.confirmCancel = false; renderLayer(); break;
+      case 'appt-fix-cancel':
+      case 'appt-fix-save': {
+        const done = busy(t, 'Salvando…');
+        const X = CACHE['appt:' + D.id] && CACHE['appt:' + D.id].data;
+        const body = {};
+        if (act === 'appt-fix-cancel') body.cancel = true;
+        else {
+          const ids = [...document.querySelectorAll('.fix-svc:checked')].map(x => x.value);
+          if (!ids.length) { done(); LAYER.err = 'Marque pelo menos um serviço.'; renderLayer(); break; }
+          if (X && ids.join(',') !== X.appt.serviceIds.join(',')) body.serviceIds = ids;
+          const v = document.getElementById('fix-val');
+          if (v && v.value !== v.dataset.orig) body.finalPrice = Math.round(Number(v.value) * 100) / 100;
+          const h = document.getElementById('fix-hora');
+          if (h && h.value && h.value !== h.dataset.orig) body.time = h.value;
+          const n = val('fix-note');
+          if (!X || n !== (X.appt.note || '')) body.note = n;
+          if (!Object.keys(body).length) { done(); LAYER = { kind: 'appt', id: D.id }; renderLayer(); break; }
+        }
+        try {
+          await API.put(`/gestao/agendamentos/${D.id}/corrigir`, body, 'staff');
+          adminChanged(); dropCache('appt:' + D.id);
+          LAYER = { kind: 'appt', id: D.id }; render(true);
+          toast(body.cancel ? 'Atendimento cancelado.' : 'Atendimento corrigido.');
+        } catch (err) { done(); LAYER.err = err.message; LAYER.confirmCancel = false; renderLayer(); }
+        break;
+      }
       case 'svc-del-ask': LAYER.confirmDel = true; LAYER.keep = true; renderLayer(); break;
       case 'svc-del-cancel': LAYER.confirmDel = false; renderLayer(); break;
       case 'svc-save': {
-        const v = { name: val('in-sname'), desc: val('in-sdesc'), cat: val('in-scat'), img: val('in-simg'), dur: Math.round(Number(val('in-dur'))), price: Math.round(Number(val('in-price')) * 100) / 100, visible: document.getElementById('in-svis').checked };
+        const v = { name: val('in-sname'), desc: val('in-sdesc'), cat: val('in-scat'), img: val('in-simg'), dur: Math.round(Number(val('in-dur'))), price: Math.round(Number(val('in-price')) * 100) / 100, comboPrice: val('in-combo') === '' ? null : Math.round(Number(val('in-combo')) * 100) / 100, visible: document.getElementById('in-svis').checked };
         if (!(v.dur >= 5 && v.dur <= 240) || !(v.price >= 0 && v.price <= 2000)) { openLayer({ kind: 'svc-edit', id: D.id || null, v, err: 'Use duração entre 5 e 240 min e preço entre R$ 0 e R$ 2.000.' }); break; }
         const pend = LAYER && LAYER.file ? { file: LAYER.file, preview: LAYER.preview } : {};
         try {

@@ -9,9 +9,10 @@ import { removerFoto, trocarFoto } from '../lib/storage';
 // Imagens prontas em assets/ para ilustrar um servico no site (ou uma foto enviada, em /uploads)
 export const IMAGENS_SERVICO = ['svc_corte', 'svc_barba', 'svc_penteado', 'svc_manicure', 'svc_nasal', 'svc_sobrancelha', 'cat_cabelo', 'cat_barba', 'cat_cuidados'];
 
-type ServicoRow = { id: string; nome: string; descricao: string; categoriaId: string; duracaoMin: number; precoCentavos: number; imagem: string | null; visivel: boolean; ativo: boolean; ordem: number };
+type ServicoRow = { id: string; nome: string; descricao: string; categoriaId: string; duracaoMin: number; precoCentavos: number; precoComCorteCentavos?: number | null; imagem: string | null; visivel: boolean; ativo: boolean; ordem: number };
 export const serviceView = (s: ServicoRow) => ({
   id: s.id, name: s.nome, desc: s.descricao, cat: s.categoriaId, dur: s.duracaoMin, price: reais(s.precoCentavos),
+  comboPrice: s.precoComCorteCentavos != null ? reais(s.precoComCorteCentavos) : null,
   img: s.imagem || `cat_${s.categoriaId}`, visible: s.visivel, active: s.ativo, order: s.ordem,
 });
 
@@ -43,6 +44,8 @@ const servicoSchema = z.object({
   visible: z.boolean().default(true),
   order: z.number().int().min(0).max(999).optional(),
   proIds: z.array(z.string()).optional(),
+  // preco quando vem com um corte (vazio/null = sem preco de combo)
+  comboPrice: z.number().min(0, 'Preço com corte: entre R$ 0 e R$ 2.000.').max(2000, 'Preço com corte: entre R$ 0 e R$ 2.000.').nullable().optional(),
 });
 
 async function validarCategoria(cat: string) {
@@ -65,6 +68,7 @@ export async function criarServico(body: unknown) {
   await validarCategoria(d.cat);
   const data = {
     nome: d.name, descricao: d.desc, categoriaId: d.cat, duracaoMin: d.dur, precoCentavos: Math.round(d.price * 100),
+    precoComCorteCentavos: d.comboPrice != null ? Math.round(d.comboPrice * 100) : null,
     imagem: imagemValida(d.img), visivel: d.visible, ordem: d.order ?? 0, ativo: true,
     ...(d.proIds ? { profissionais: { set: d.proIds.map((id) => ({ id })) } } : {}),
   };
@@ -94,6 +98,7 @@ export async function atualizarServico(id: string, body: unknown) {
     data: {
       nome: d.name, descricao: d.desc, categoriaId: d.cat, duracaoMin: d.dur,
       precoCentavos: d.price !== undefined ? Math.round(d.price * 100) : undefined,
+      precoComCorteCentavos: d.comboPrice === undefined ? undefined : d.comboPrice === null ? null : Math.round(d.comboPrice * 100),
       imagem, visivel: d.visible, ordem: d.order,
       ...(d.proIds ? { profissionais: { set: d.proIds.map((pid) => ({ id: pid })) } } : {}),
     },

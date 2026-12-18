@@ -25,6 +25,7 @@ export const catalogoGestao = h(() => relatorios.catalogoGestao());
 // agenda
 export const criarAgendamento = h((req) => agenda.agendarEquipe(req.body), 201);
 export const alterarStatus = h((req) => agenda.alterarStatus(req.params.id, req.body));
+export const corrigirAtendimento = h((req) => agenda.corrigirAtendimento(req.params.id, req.body));
 
 // clientes
 export const buscarClientes = h(async (req) => clientes.buscarCliente(q(req.query.q)));

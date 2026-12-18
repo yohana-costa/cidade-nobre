@@ -155,6 +155,28 @@ function vAgenda() {
 }
 
 /* appointment detail modal */
+// Corrigir atendimento (inclusive concluido): servicos, valor final, observacao ou cancelar. Os pontos acompanham.
+function vApptFix(L) {
+  const k = 'appt:' + L.id;
+  const X = CACHE[k] && CACHE[k].data;
+  const K = need('cat-gestao', '/gestao/catalogo', 'staff');
+  if (!X || !K) return sheet('Corrigir atendimento', '', vLoading());
+  const a = X.appt;
+  const sel = L.ids || a.serviceIds;
+  const svcs = K.services.filter(s => s.active !== false || sel.includes(s.id));
+  const done = a.status === 'concluido';
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mh"><div class="modal-h"><div><h3 id="mh">Corrigir atendimento</h3><p>${esc(X.client.name)} · ${fDM(a.date)} ${a.time}${done ? ' · concluído' : ''}</p></div><button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+  <div class="modal-b"><form id="fix-form" class="form" style="margin-top:0" novalidate>
+    <div class="fld"><label>Serviços<em>o preço é refeito com o combo (barba com corte)</em></label><div class="fix-svcs">${svcs.map(s => `<label class="note" style="display:flex;gap:8px;align-items:center;justify-content:flex-start;text-align:left;margin:4px 0"><input type="checkbox" class="fix-svc" value="${s.id}" ${sel.includes(s.id) ? 'checked' : ''} style="accent-color:var(--gold);flex:none;width:auto"> <span style="flex:1">${esc(s.name)}</span> <span class="note" style="flex:none">${money(s.price)}${s.comboPrice != null ? ` · ${money(s.comboPrice)} com corte` : ''}</span></label>`).join('')}</div></div>
+    <div class="fld-row"><div class="fld"><label for="fix-val">Valor final cobrado (R$)<em>deixe como está para usar o valor dos serviços</em></label><input id="fix-val" type="number" min="0" step="0.01" value="${paid(a)}" data-orig="${paid(a)}"></div>
+    <div class="fld"><label for="fix-hora">Horário</label><input id="fix-hora" type="time" value="${a.time}" data-orig="${a.time}"></div></div>
+    <div class="fld"><label for="fix-note">Observação</label><input id="fix-note" maxlength="300" value="${esc(a.note || '')}" placeholder="Ex.: pago pelo Bueno"></div>
+    ${done ? `<p class="note" style="margin:0 0 8px">Os pontos do cliente acompanham o valor novo.</p>` : ''}
+    ${L.err ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(L.err)}</div></div>` : ''}
+  </form>
+  ${L.confirmCancel ? `<div class="confirm-box"><p>Cancelar este atendimento?${done ? ' Os pontos que ele gerou saem do cliente.' : ''}</p><div class="row"><button class="btn btn-ghost btn-sm" data-act="appt-fix-nocancel">Voltar</button><button class="btn btn-gold btn-sm" data-act="appt-fix-cancel" data-id="${a.id}">Cancelar atendimento</button></div></div>` : ''}</div>
+  <div class="modal-f"><button class="btn btn-ghost" data-act="appt-fix-ask">Cancelar atendimento</button><button class="btn btn-ghost" data-act="appt" data-id="${a.id}">Voltar</button><button class="btn btn-gold" data-act="appt-fix-save" data-id="${a.id}">Salvar correção</button></div></div>`;
+}
 function vApptModal(id) {
   const k = 'appt:' + id;
   const X = need(k, `/gestao/agendamentos/${id}`, 'staff');
@@ -176,6 +198,7 @@ function vApptModal(id) {
     acts.push(canConclude ? `<button class="btn btn-gold" data-act="ask" data-id="${a.id}" data-s="concluido">Marcar como concluído</button>` : `<span class="note" style="align-self:center">Conclusão disponível no dia do atendimento</span>`);
   }
   if (a.status === 'cancelado') acts.push(`<button class="btn btn-line" data-act="st" data-id="${a.id}" data-s="agendado">${ic('refresh')} Reativar</button>`);
+  if (STAFF && STAFF.perfil !== 'OPERADOR' && a.status !== 'cancelado') acts.unshift(`<button class="btn btn-ghost" data-act="appt-fix" data-id="${a.id}">Corrigir</button>`);
   return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mh">
     <div class="modal-h"><div><h3 id="mh">${esc(c.name)}</h3><p>${fDayLong(a.date).replace(/^./, x => x.toUpperCase())} · ${a.time} às ${tstr(tmin(a.time) + a.dur)} · <button class="link" data-act="client" data-id="${c.id}">Ver cliente</button></p></div><div style="display:flex;gap:8px;align-items:center">${statusPill(a.status, a.noShow)}<button class="x" data-act="close" aria-label="Fechar">${ic('x')}</button></div></div>
     <div class="modal-b">
@@ -321,6 +344,7 @@ function vSvcEdit(id, L) {
     <div class="fld"><label for="in-sdesc">Descrição<em>opcional</em></label><input id="in-sdesc" maxlength="160" value="${esc(v.desc)}"></div>
     <div class="fld-row"><div class="fld"><label for="in-scat">Categoria</label><select id="in-scat">${K.categories.map(c => `<option value="${c.id}" ${v.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div><div class="fld"><label for="in-simg">${uploaded ? 'Imagem' : 'Ou uma imagem pronta'}</label><select id="in-simg">${uploaded ? `<option value="${esc(v.img)}" selected>Foto enviada</option>` : ''}${K.images.map(i => `<option value="${i}" ${v.img === i ? 'selected' : ''}>${i.replace(/^svc_|^cat_/, '').replace(/_/g, ' ')}</option>`).join('')}</select></div></div>
     <div class="fld-row"><div class="fld"><label for="in-dur">Duração (min)</label><input id="in-dur" type="number" min="5" max="240" step="5" value="${v.dur}"></div><div class="fld"><label for="in-price">Preço (R$)</label><input id="in-price" type="number" min="0" max="2000" step="0.01" value="${v.price}"></div></div>
+    <div class="fld"><label for="in-combo">Preço junto com corte (R$)<em>opcional: combo. Ex.: barba R$ 70 avulsa, R$ 50 com corte</em></label><input id="in-combo" type="number" min="0" max="2000" step="0.01" value="${v.comboPrice != null ? v.comboPrice : ''}" placeholder="sem combo"></div>
     <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="in-svis" ${v.visible ? 'checked' : ''} style="accent-color:var(--gold)"> Exibir no site para o cliente</label>
     ${L.err ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(L.err)}</div></div>` : ''}
   </form>

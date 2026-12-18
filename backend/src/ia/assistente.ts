@@ -13,6 +13,7 @@ import { Ferramenta, gerarResposta } from './cliente-openai';
 import { brl, DIAS, semAcento, variantesTelefone } from './ferramentas';
 import { calendario, configEfetiva, formatoWhatsApp, historico, quebrar } from './atendente';
 import { dadosRelatorio, previsaoDoDia, type TipoRelatorio } from './relatorio';
+import { precosComCombo } from '../lib/combo';
 
 const reais = (c: number) => c / 100;
 const dataBr = (iso: string) => `${DIAS[dow(iso)]}, ${fDM(iso)}`;
@@ -26,15 +27,29 @@ export function ehDono(numeros: string[], telefone: string) {
 }
 
 async function idsDeServicos(lista: unknown) {
-  const nomes = (Array.isArray(lista) ? lista : [lista]).map(String).filter(Boolean);
+  let nomes = (Array.isArray(lista) ? lista : [lista]).map(String).filter(Boolean);
   const servicos = await prisma.servico.findMany({ where: { ativo: true }, select: { id: true, nome: true } });
+  // "Corte masculino" + "Penteado" quando o catalogo tem "Corte masculino + penteado": junta (a IA separava e cobrava o penteado a mais)
+  const juntos: string[] = [];
+  for (let i = 0; i < nomes.length; i++) {
+    const par = i + 1 < nomes.length ? servicos.find((x) => semAcento(x.nome) === semAcento(`${nomes[i]} + ${nomes[i + 1]}`)) : null;
+    if (par) { juntos.push(par.nome); i++; } else juntos.push(nomes[i]);
+  }
+  nomes = juntos;
   const ids: string[] = [], naoAchados: string[] = [];
   for (const v of nomes) {
     const alvo = semAcento(v);
-    const a = servicos.find((x) => x.id === v) || servicos.find((x) => semAcento(x.nome) === alvo) || servicos.find((x) => semAcento(x.nome).includes(alvo) || alvo.includes(semAcento(x.nome)));
+    const a = servicos.find((x) => x.id === v) || servicos.find((x) => semAcento(x.nome) === alvo) || servicos.find((x) => semAcento(x.nome).includes(alvo));
+    // so nome exato ou trecho do nome: "corte com barba" nao vira "Corte masculino" (a barba sumia)
     if (a) ids.push(a.id); else naoAchados.push(v);
   }
   return { ids: [...new Set(ids)], naoAchados, nomes: servicos };
+}
+// soma dos servicos com o combo (barba com corte) aplicado, igual ao que a agenda grava
+async function precoComCombo(ids: string[]) {
+  const ss = await prisma.servico.findMany({ where: { id: { in: ids } }, select: { id: true, nome: true, precoCentavos: true, precoComCorteCentavos: true } });
+  const ordem = ids.map((id) => ss.find((s) => s.id === id)!).filter(Boolean);
+  return precosComCombo(ordem).reduce((t, p) => t + p, 0);
 }
 async function pro(v: unknown) {
   const s = semAcento(v);
@@ -119,9 +134,11 @@ const erroDe = (e: unknown) => {
   const z = e as { issues?: { message: string }[]; message?: string };
   return z.issues?.length ? z.issues.map((i) => i.message).join('; ') : z.message || 'Não deu certo.';
 };
+// "todos", "todos os barbeiros", "todo mundo" = todos os barbeiros ativos
+const TODOS_RE = /^(tod(o|a)s?|todo mundo|geral)( os| as)?( barbeiros| funcionarios| profissionais)?$/i;
 async function servicoPorNome(v: unknown) {
   const alvo = semAcento(v);
-  const lista = await prisma.servico.findMany({ where: { ativo: true }, select: { id: true, nome: true, precoCentavos: true, duracaoMin: true, visivel: true, profissionais: { select: { id: true, nome: true } } } });
+  const lista = await prisma.servico.findMany({ where: { ativo: true }, select: { id: true, nome: true, precoCentavos: true, precoComCorteCentavos: true, duracaoMin: true, visivel: true, profissionais: { select: { id: true, nome: true } } } });
   const iguais = lista.filter((x) => semAcento(x.nome) === alvo);
   if (iguais.length) return { s: iguais[0] };
   const parecidos = lista.filter((x) => semAcento(x.nome).includes(alvo) || alvo.includes(semAcento(x.nome)));
@@ -283,13 +300,14 @@ function ferramentas(): Ferramenta[] {
       schema: z.object({ busca: z.string().optional() }),
       handler: async (inp) => {
         const [servs, pros] = await Promise.all([
-          prisma.servico.findMany({ where: { ativo: true }, orderBy: [{ ordem: 'asc' }, { nome: 'asc' }], select: { nome: true, precoCentavos: true, duracaoMin: true, visivel: true, profissionais: { where: { ativo: true }, select: { nome: true } } } }),
+          prisma.servico.findMany({ where: { ativo: true }, orderBy: [{ ordem: 'asc' }, { nome: 'asc' }], select: { nome: true, precoCentavos: true, precoComCorteCentavos: true, duracaoMin: true, visivel: true, profissionais: { where: { ativo: true }, select: { nome: true } } } }),
           prisma.profissional.findMany({ where: { ativo: true }, orderBy: { ordem: 'asc' }, select: { nome: true, folgas: true, servicos: { where: { ativo: true }, select: { nome: true } } } }),
         ]);
         const f = (n: string) => !inp.busca || semAcento(n).includes(semAcento(inp.busca));
         return {
           ok: true,
-          servicos: servs.filter((s) => f(s.nome)).map((s) => ({ servico: s.nome, preco: brl(reais(s.precoCentavos)), duracaoMin: s.duracaoMin, noSite: s.visivel ? 'sim' : 'oculto', barbeiros: s.profissionais.map((p) => p.nome).join(', ') })),
+          servicos: servs.filter((s) => f(s.nome)).map((s) => ({ servico: s.nome, preco: brl(reais(s.precoCentavos)), ...(s.precoComCorteCentavos != null ? { precoJuntoComCorte: brl(reais(s.precoComCorteCentavos)) } : {}), duracaoMin: s.duracaoMin, noSite: s.visivel ? 'sim' : 'oculto', barbeiros: s.profissionais.map((p) => p.nome).join(', ') })),
+          combo: 'Serviço com precoJuntoComCorte sai por esse preço quando o atendimento tem qualquer corte (ex.: corte + barba). O sistema aplica sozinho.',
           barbeiros: pros.map((p) => ({ barbeiro: p.nome, folgas: p.folgas.map((d) => DIAS[d]).join(', ') || 'nenhuma', servicos: p.servicos.length })),
         };
       },
@@ -302,16 +320,17 @@ function ferramentas(): Ferramenta[] {
       schema: z.object({
         servico: z.string().min(2),
         novo_preco: z.number().positive().optional().describe('Em reais, ex.: 45 ou 52.5'),
+        preco_com_corte: z.number().min(0).nullable().optional().describe('Preço quando vem junto com um corte (combo). null = tirar o preço de combo'),
         nova_duracao_min: z.number().int().min(5).max(480).optional(),
         novo_nome: z.string().min(2).optional(),
         aparece_no_site: z.boolean().optional(),
-        barbeiros: z.array(z.string()).optional().describe('Lista COMPLETA de quem passa a fazer o serviço'),
+        barbeiros: z.array(z.string()).optional().describe('Lista COMPLETA de quem passa a fazer o serviço; ["todos"] = todos os barbeiros ativos'),
         remover: z.boolean().optional().describe('true = excluir o serviço do catálogo (sai do site; o histórico fica)'),
         confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
         const r = await servicoPorNome(inp.servico);
-        if (!r.s) return { ok: false, error: r.erro, opcoes: r.opcoes };
+        if (!r.s) return { ok: false, error: `${r.erro} Se é um serviço novo, use cadastrar_servico.`, opcoes: r.opcoes };
         const s = r.s;
         if (inp.remover) {
           const resumoRem = { servico: s.nome, preco: brl(reais(s.precoCentavos)), acao: 'excluir do catálogo (sai do site e do agendamento; o histórico continua)' };
@@ -328,20 +347,26 @@ function ferramentas(): Ferramenta[] {
           if (outro) return { ok: false, error: `Já existe o serviço "${outro.nome}". Se o dono quer que este passe a ter esse nome, primeiro exclua o outro (alterar_servico com remover=true no "${outro.nome}", com confirmação) e depois renomeie este.` };
         }
         let proIds: string[] | undefined;
+        let nomesPros: string | undefined;
         if (Array.isArray(inp.barbeiros)) {
-          const achados = await Promise.all((inp.barbeiros as string[]).map((b) => pro(b)));
-          const faltou = (inp.barbeiros as string[]).filter((_, i) => !achados[i]);
+          const arr = inp.barbeiros as string[];
+          // "o Matheus e todos os outros" = todos
+          const lista = arr.some((b) => TODOS_RE.test(semAcento(b)) || /todos/.test(semAcento(b))) ? [] : arr;
+          const achados = lista.length ? await Promise.all(lista.map((b) => pro(b))) : await prisma.profissional.findMany({ where: { ativo: true }, select: { id: true, nome: true } });
+          const faltou = lista.filter((_, i) => !achados[i]);
           if (faltou.length) return { ok: false, error: `Barbeiro não encontrado: ${faltou.join(', ')}.` };
           proIds = [...new Set(achados.map((p) => p!.id))];
+          nomesPros = [...new Set(achados.map((p) => p!.nome))].join(', ');
         }
-        const antes = { servico: s.nome, preco: brl(reais(s.precoCentavos)), duracaoMin: s.duracaoMin, noSite: s.visivel ? 'sim' : 'oculto', barbeiros: s.profissionais.map((p) => p.nome).join(', ') };
+        const antes = { servico: s.nome, preco: brl(reais(s.precoCentavos)), precoComCorte: s.precoComCorteCentavos != null ? brl(reais(s.precoComCorteCentavos)) : 'sem combo', duracaoMin: s.duracaoMin, noSite: s.visivel ? 'sim' : 'oculto', barbeiros: s.profissionais.map((p) => p.nome).join(', ') };
         const depois = {
           ...antes,
           ...(inp.novo_nome ? { servico: String(inp.novo_nome) } : {}),
           ...(inp.novo_preco !== undefined ? { preco: brl(Number(inp.novo_preco)) } : {}),
+          ...(inp.preco_com_corte !== undefined ? { precoComCorte: inp.preco_com_corte === null ? 'sem combo' : brl(Number(inp.preco_com_corte)) } : {}),
           ...(inp.nova_duracao_min !== undefined ? { duracaoMin: Number(inp.nova_duracao_min) } : {}),
           ...(inp.aparece_no_site !== undefined ? { noSite: inp.aparece_no_site ? 'sim' : 'oculto' } : {}),
-          ...(proIds ? { barbeiros: (await Promise.all((inp.barbeiros as string[]).map((b) => pro(b)))).map((p) => p!.nome).join(', ') } : {}),
+          ...(nomesPros ? { barbeiros: nomesPros } : {}),
         };
         if (JSON.stringify(antes) === JSON.stringify(depois)) return { ok: false, error: 'Nada para mudar: diga o que alterar (preço, duração, nome, site ou barbeiros).' };
         if (!inp.confirmado) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Mostre o antes e o depois e pergunte se pode alterar. Só com o sim chame de novo com confirmado=true.' };
@@ -349,6 +374,7 @@ function ferramentas(): Ferramenta[] {
           await catalogo.atualizarServico(s.id, {
             ...(inp.novo_nome ? { name: String(inp.novo_nome) } : {}),
             ...(inp.novo_preco !== undefined ? { price: Number(inp.novo_preco) } : {}),
+            ...(inp.preco_com_corte !== undefined ? { comboPrice: inp.preco_com_corte === null ? null : Number(inp.preco_com_corte) } : {}),
             ...(inp.nova_duracao_min !== undefined ? { dur: Number(inp.nova_duracao_min) } : {}),
             ...(inp.aparece_no_site !== undefined ? { visible: Boolean(inp.aparece_no_site) } : {}),
             ...(proIds ? { proIds } : {}),
@@ -357,6 +383,53 @@ function ferramentas(): Ferramenta[] {
           return { ok: false, error: erroDe(e) };
         }
         return { ok: true, alterado: depois, obs: 'Já vale no site e nos próximos agendamentos. Horários já marcados mantêm o preço da reserva.' };
+      },
+    },
+    {
+      name: 'cadastrar_servico',
+      description:
+        'Cria um SERVIÇO novo no catálogo (algo que o barbeiro faz: hidratação, platinado, luzes...), que aparece no site e na agenda. ' +
+        'Não confunda com produto (cadastrar_produto é para o que se vende no balcão). Primeiro SEM confirmado para mostrar o resumo; com o sim, confirmado=true.',
+      schema: z.object({
+        nome: z.string().min(2),
+        preco: z.number().min(0).describe('Em reais'),
+        duracao_min: z.number().int().min(5).max(240).optional().describe('padrão 30'),
+        barbeiros: z.array(z.string()).optional().describe('Quem faz. Vazio ou ["todos"] = todos os barbeiros ativos'),
+        aparece_no_site: z.boolean().optional().describe('padrão true'),
+        categoria: z.string().optional().describe('Cabelo, Barba ou Cuidados (padrão: Cabelo)'),
+        preco_com_corte: z.number().min(0).optional().describe('Preço quando vem junto com um corte (combo), se tiver'),
+        confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const nome = String(inp.nome).trim();
+        const ja = await prisma.servico.findFirst({ where: { ativo: true, nome: { equals: nome, mode: 'insensitive' } }, select: { nome: true, precoCentavos: true } });
+        if (ja) return { ok: false, error: `O serviço "${ja.nome}" já existe (${brl(reais(ja.precoCentavos))}). Para mudar preço, duração ou quem faz, use alterar_servico.` };
+        const cats = await prisma.categoria.findMany({ orderBy: { ordem: 'asc' } });
+        const cat = (inp.categoria ? cats.find((c) => semAcento(c.nome) === semAcento(inp.categoria) || semAcento(c.id) === semAcento(inp.categoria)) : undefined) || cats.find((c) => c.id === 'cabelo') || cats[0];
+        if (!cat) return { ok: false, error: 'Não há categoria cadastrada.' };
+        const arrB = Array.isArray(inp.barbeiros) ? (inp.barbeiros as string[]) : [];
+        const lista = arrB.some((x) => TODOS_RE.test(semAcento(x)) || /todos/.test(semAcento(x))) ? [] : arrB;
+        let pros: { id: string; nome: string }[];
+        if (lista.length) {
+          const achados = await Promise.all(lista.map((b) => pro(b)));
+          const faltou = lista.filter((_, i) => !achados[i]);
+          if (faltou.length) return { ok: false, error: `Barbeiro não encontrado: ${faltou.join(', ')}.` };
+          pros = [...new Map(achados.map((p) => [p!.id, { id: p!.id, nome: p!.nome }] as [string, { id: string; nome: string }])).values()];
+        } else {
+          pros = await prisma.profissional.findMany({ where: { ativo: true }, select: { id: true, nome: true } });
+        }
+        const resumo = {
+          servico: nome, preco: brl(Number(inp.preco)), duracaoMin: Number(inp.duracao_min || 30), categoria: cat.nome,
+          noSite: inp.aparece_no_site === false ? 'oculto' : 'sim', barbeiros: lista.length ? pros.map((p) => p.nome).join(', ') : `todos (${pros.map((p) => p.nome).join(', ')})`,
+          ...(inp.preco_com_corte !== undefined ? { precoComCorte: brl(Number(inp.preco_com_corte)) } : {}),
+        };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo, instrucao: 'Mostre o resumo e pergunte "Posso confirmar?". Com o sim, o sistema cadastra.' };
+        try {
+          await catalogo.criarServico({ name: nome, cat: cat.id, dur: resumo.duracaoMin, price: Number(inp.preco), visible: inp.aparece_no_site !== false, proIds: pros.map((p) => p.id), ...(inp.preco_com_corte !== undefined ? { comboPrice: Number(inp.preco_com_corte) } : {}) });
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+        return { ok: true, cadastrado: resumo, obs: 'Já aparece na agenda e, se marcado, no site.' };
       },
     },
     {
@@ -568,26 +641,33 @@ function ferramentas(): Ferramenta[] {
     {
       name: 'criar_agendamento',
       description:
-        'Marca um horário para um cliente (encaixe do dono: pode ser fora da grade). Primeiro chame SEM confirmado para validar e mostrar o resumo; ' +
-        'só depois que o dono disser sim, chame de novo com os mesmos campos e confirmado=true.',
+        'Marca um horário para um cliente OU lança uma comanda (atendimento que já aconteceu). ' +
+        'Comanda (ja_atendido=true, ou dia/hora que já passou, ou "agora"): entra direto como concluída em QUALQUER horário, mesmo sobreposto, fora do expediente ou com o barbeiro ocupado; nunca recuse comanda por horário. ' +
+        'Horário futuro para cliente: segue a agenda normal. Primeiro chame SEM confirmado para mostrar o resumo; com o sim, de novo com os mesmos campos e confirmado=true.',
       schema: z.object({
-        cliente: z.string().min(2).describe('Nome do cliente'),
+        cliente: z.string().min(2).describe('Nome ou apelido do cliente (2 letras já vale, ex.: "FB")'),
         telefone: z.string().optional().describe('Telefone com DDD, se o dono passar'),
-        servicos: z.array(z.string()).min(1),
+        servicos: z.array(z.string()).min(1).describe('Um item por serviço, com o nome EXATO do catálogo; se o catálogo tem o nome inteiro (ex.: "Corte masculino + penteado"), mande inteiro, sem separar. Ex.: ["Corte masculino + penteado", "Barba", "Sobrancelha"]. Corte + barba: mande os dois, o sistema aplica o preço de combo sozinho.'),
         barbeiro: z.string().describe('Nome do barbeiro'),
-        data: z.string().describe('AAAA-MM-DD'),
-        hora: z.string().describe('HH:MM'),
-        observacao: z.string().optional(),
-        ja_atendido: z.boolean().optional().describe('true = o cliente já foi atendido (atendimento na hora, sem agendamento): registra e já dá baixa como concluído'),
+        data: z.string().optional().describe('AAAA-MM-DD (padrão: hoje)'),
+        hora: z.string().optional().describe('HH:MM, ou "agora" (padrão em comanda: agora)'),
+        observacao: z.string().optional().describe('Ex.: "pago pelo Bueno", "pagou no Pix"'),
+        ja_atendido: z.boolean().optional().describe('true = comanda: o cliente já foi atendido; registra e já dá baixa como concluído'),
         confirmado: z.boolean().optional(),
       }),
       handler: async (inp) => {
         const s = await idsDeServicos(inp.servicos);
-        if (s.naoAchados.length || !s.ids.length) return { ok: false, error: `Serviço não encontrado: ${s.naoAchados.join(', ')}.` };
+        if (s.naoAchados.length || !s.ids.length) return { ok: false, error: `Serviço não encontrado: ${s.naoAchados.join(', ')}. Confira em servicos_e_barbeiros; se é serviço novo, cadastrar_servico.` };
         const p = await pro(inp.barbeiro);
         if (!p) return { ok: false, error: 'Barbeiro não encontrado. Pergunte com qual barbeiro.' };
-        const data = String(inp.data), hora = String(inp.hora);
-        if (!DATA_RE.test(data) || !HORA_RE.test(hora)) return { ok: false, error: 'Data ou hora inválida.' };
+        const T = hoje(), agora = tstr(agoraMin());
+        const data = inp.data && DATA_RE.test(String(inp.data)) ? String(inp.data) : T;
+        const horaTxt = String(inp.hora || '').trim().toLowerCase();
+        const hora = !horaTxt || /^agora/.test(horaTxt) ? agora : horaTxt.replace(/^(\d{1,2})h?$/, '$1:00').replace(/^(\d):/, '0$1:');
+        if (!HORA_RE.test(hora)) return { ok: false, error: 'Hora inválida: use HH:MM ou "agora".' };
+        if (data > T && inp.ja_atendido) return { ok: false, error: 'Comanda (já atendido) precisa ser de hoje ou de um dia que passou.' };
+        // ja passou (ou e agora) = comanda da equipe: entra livre e ja concluida
+        const comanda = !!inp.ja_atendido || data < T || (data === T && hora <= tstr(agoraMin() + 5));
         const tel = String(inp.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
         let cliente = tel ? await prisma.cliente.findFirst({ where: { telefone: { in: variantesTelefone(tel) } } }) : null;
         if (!cliente) {
@@ -596,17 +676,108 @@ function ferramentas(): Ferramenta[] {
           if (iguais.length > 1 && !tel) return { ok: false, error: 'Tem mais de um cliente com esse nome. Pergunte o telefone ou o nome completo.', opcoes: iguais.slice(0, 5).map((c) => `${c.nome} ${fone(c.telefone)}`) };
           if (iguais.length === 1) cliente = await prisma.cliente.findUnique({ where: { id: iguais[0].id } });
         }
-        const conf = await agenda.conferirHorario({ serviceIds: s.ids.join(','), proId: p.id, date: data, time: hora }, null).catch((e) => ({ erro: (e as Error).message }));
-        const conflito = conf && typeof conf === 'object' && 'erro' in conf ? String((conf as { erro: string }).erro) : null;
-        const nomesServ = s.ids.map((id) => s.nomes.find((x) => x.id === id)?.nome).join(' + ');
-        const quadro = { cliente: cliente ? `${cliente.nome} (já cadastrado)` : `${inp.cliente} (cadastro novo${tel ? '' : ', sem telefone'})`, servicos: nomesServ, barbeiro: p.nome, dia: dataBr(data), hora };
-        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, resumo: { ...quadro, ...(inp.ja_atendido ? { situacao: 'já atendido: vai registrar e concluir (entra no faturamento e dá pontos)' } : {}) }, aviso: conflito ? `Atenção: ${conflito}` : undefined, instrucao: 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.' };
-        const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined });
-        if (inp.ja_atendido) {
-          await agenda.alterarStatus(a.id, { status: 'concluido' });
-          return { ok: true, registradoEConcluido: { ...quadro, valor: brl(a.price) }, obs: 'Atendimento registrado como concluído: entra no faturamento e o cliente ganha os pontos do Clube.' };
+        let conflito: string | null = null;
+        if (!comanda) {
+          const conf = await agenda.conferirHorario({ serviceIds: s.ids.join(','), proId: p.id, date: data, time: hora }, null).catch((e) => ({ erro: (e as Error).message }));
+          conflito = conf && typeof conf === 'object' && 'erro' in conf ? String((conf as { erro: string }).erro) : null;
         }
-        return { ok: true, marcado: { ...quadro, valor: brl(a.price) } };
+        const nomesServ = s.ids.map((id) => s.nomes.find((x) => x.id === id)?.nome).join(' + ');
+        const valor = brl(reais(await precoComCombo(s.ids)));
+        const quadro = {
+          cliente: cliente ? `${cliente.nome} (já cadastrado)` : `${inp.cliente} (cadastro novo${tel ? '' : ', sem telefone'})`,
+          servicos: nomesServ, barbeiro: p.nome, dia: dataBr(data), hora, valor,
+          ...(inp.observacao ? { observacao: String(inp.observacao) } : {}),
+        };
+        if (!inp.confirmado) {
+          return {
+            ok: true, precisaConfirmar: true,
+            resumo: { ...quadro, ...(comanda ? { situacao: 'comanda: já atendido, entra concluído (faturamento e pontos)' } : {}) },
+            aviso: conflito ? `Atenção: ${conflito}` : undefined,
+            instrucao: comanda ? 'Comanda da equipe: mostre o resumo e pergunte "Posso lançar?". Horário não é problema.' : 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.',
+          };
+        }
+        try {
+          const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined, done: comanda });
+          if (comanda) return { ok: true, comandaLancada: { ...quadro, valor: brl(a.price - (a.discount || 0)) }, obs: 'Lançado como concluído: entra no faturamento e o cliente ganha os pontos do Clube.' };
+          return { ok: true, marcado: { ...quadro, valor: brl(a.price) } };
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+      },
+    },
+    {
+      name: 'corrigir_atendimento',
+      description:
+        'Corrige um atendimento já lançado, INCLUSIVE concluído: troca os serviços (lista completa nova; o preço é refeito com o combo), muda o valor final cobrado (desconto ou acréscimo), ' +
+        'põe observação, muda dia, hora ou barbeiro, ou cancela (cancelar=true tira os pontos que ele ganhou). Os pontos do cliente acompanham o valor novo. ' +
+        'Ache pelo cliente + dia (+ hora). Primeiro SEM confirmado (antes e depois); com o sim, confirmado=true.',
+      schema: z.object({
+        cliente: z.string().optional(),
+        data: z.string().optional().describe('AAAA-MM-DD do atendimento'),
+        hora: z.string().optional(),
+        agendamento_id: z.string().optional(),
+        servicos: z.array(z.string()).optional().describe('Lista COMPLETA de serviços que ficam'),
+        valor_final: z.number().min(0).optional().describe('Valor final cobrado, em reais'),
+        observacao: z.string().optional(),
+        nova_data: z.string().optional().describe('AAAA-MM-DD'),
+        nova_hora: z.string().optional().describe('HH:MM'),
+        novo_barbeiro: z.string().optional(),
+        cancelar: z.boolean().optional().describe('true = cancela (se concluído, tira os pontos)'),
+        confirmado: z.boolean().optional(),
+      }),
+      handler: async (inp) => {
+        const r = await acharAgendamento(inp as { agendamento_id?: string; cliente?: string; data?: string; hora?: string });
+        if (!r.a) return { ok: false, error: r.erro, opcoes: r.opcoes };
+        const a = r.a;
+        const body: Record<string, unknown> = {};
+        let ids: string[] | undefined;
+        if (Array.isArray(inp.servicos) && (inp.servicos as unknown[]).length) {
+          const sv = await idsDeServicos(inp.servicos);
+          if (sv.naoAchados.length) return { ok: false, error: `Serviço não encontrado: ${sv.naoAchados.join(', ')}.` };
+          ids = sv.ids;
+          body.serviceIds = ids;
+        }
+        if (inp.valor_final !== undefined) body.finalPrice = Number(inp.valor_final);
+        if (inp.observacao !== undefined) body.note = String(inp.observacao);
+        if (inp.nova_data) {
+          if (!DATA_RE.test(String(inp.nova_data))) return { ok: false, error: 'Data inválida.' };
+          body.date = String(inp.nova_data);
+        }
+        if (inp.nova_hora) {
+          if (!HORA_RE.test(String(inp.nova_hora))) return { ok: false, error: 'Hora inválida.' };
+          body.time = String(inp.nova_hora);
+        }
+        let novoPro: { id: string; nome: string } | null = null;
+        if (inp.novo_barbeiro) {
+          novoPro = await pro(inp.novo_barbeiro);
+          if (!novoPro) return { ok: false, error: 'Barbeiro não encontrado.' };
+          body.proId = novoPro.id;
+        }
+        if (inp.cancelar) body.cancel = true;
+        if (!Object.keys(body).length) return { ok: false, error: 'Diga o que corrigir: serviços, valor, observação, dia, hora, barbeiro ou cancelar.' };
+        const antes = resumo(a);
+        const precoNovo = ids ? await precoComCombo(ids) : a.precoCentavos;
+        const valorNovo = inp.valor_final !== undefined ? Math.round(Number(inp.valor_final) * 100) : ids ? Math.max(0, precoNovo - Math.min(a.descontoCentavos, precoNovo)) : a.precoCentavos - a.descontoCentavos;
+        const nomesNovos = ids ? await prisma.servico.findMany({ where: { id: { in: ids } }, select: { id: true, nome: true } }) : null;
+        const depois = inp.cancelar
+          ? { ...antes, status: 'cancelado', ...(a.status === 'concluido' ? { obs: 'os pontos desse atendimento saem do cliente' } : {}) }
+          : {
+              ...antes,
+              servicos: nomesNovos && ids ? ids.map((id) => nomesNovos.find((x) => x.id === id)?.nome).join(' + ') : antes.servicos,
+              valor: brl(reais(valorNovo)),
+              ...(body.date ? { dia: dataBr(String(body.date)) } : {}),
+              ...(body.time ? { hora: String(body.time) } : {}),
+              ...(novoPro ? { barbeiro: novoPro.nome } : {}),
+              ...(inp.observacao !== undefined ? { observacao: String(inp.observacao) } : {}),
+              ...(a.status === 'concluido' ? { pontos: 'acompanham o valor novo' } : {}),
+            };
+        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Mostre o antes e o depois e pergunte "Posso confirmar?".' };
+        try {
+          await agenda.corrigirAtendimento(a.id, body);
+        } catch (e) {
+          return { ok: false, error: erroDe(e) };
+        }
+        return { ok: true, corrigido: depois };
       },
     },
     {
@@ -626,7 +797,17 @@ function ferramentas(): Ferramenta[] {
         const r = await acharAgendamento(inp as { agendamento_id?: string; cliente?: string; data?: string; hora?: string });
         if (!r.a) return { ok: false, error: r.erro, opcoes: r.opcoes };
         const a = r.a;
-        if (a.status === 'concluido') return { ok: false, error: 'Esse atendimento já foi concluído.' };
+        if (a.status === 'concluido') {
+          // cancelar um concluido (lancamento errado): cancela e tira os pontos que ele gerou
+          if (inp.acao !== 'cancelar') return { ok: false, error: 'Esse atendimento já foi concluído. Para mudar valor ou serviços, use corrigir_atendimento.' };
+          if (!inp.confirmado) return { ok: true, precisaConfirmar: true, acao: 'cancelar atendimento concluído', agendamento: resumo(a), aviso: 'Os pontos que esse atendimento deu ao cliente saem junto.', instrucao: 'Mostre qual é e pergunte "Posso confirmar?".' };
+          try {
+            await agenda.corrigirAtendimento(a.id, { cancel: true });
+          } catch (e) {
+            return { ok: false, error: erroDe(e) };
+          }
+          return { ok: true, feito: 'cancelado', agendamento: { ...resumo({ ...a, status: 'cancelado' }) }, obs: 'Os pontos desse atendimento saíram do cliente.' };
+        }
         const status = { cancelar: 'cancelado', confirmar: 'confirmado', concluir: 'concluido', nao_compareceu: 'cancelado' }[String(inp.acao) as 'cancelar'];
         if (inp.acao === 'nao_compareceu' && a.data > hoje()) return { ok: false, error: 'Esse horário ainda não chegou: para tirar da agenda, é cancelar.' };
         const aviso = inp.acao === 'cancelar' && a.pagamentoStatus === 'pago' ? 'Esse horário foi PAGO online: cancelar aqui não devolve o dinheiro, o estorno é feito no Mercado Pago.' : undefined;
@@ -649,7 +830,8 @@ function montarPrompt(ferr: string[]) {
     'Regras:',
     '- Use apenas o que as ferramentas devolverem NESTA resposta. Nunca invente número, nome, horário ou valor. Toda pergunta sobre dados exige chamar a ferramenta, mesmo que algo parecido já tenha sido respondido.',
     '- Nunca diga que marcou, cancelou, confirmou ou concluiu sem a ferramenta devolver ok NESTA resposta. Ações sempre em dois passos: primeiro mostre o resumo, depois do sim execute com confirmado=true.',
-    '- Por aqui dá para mudar serviços (preço, duração, nome, aparecer no site, quem faz) e barbeiros (cadastrar, renomear, folgas, serviços, desativar), sempre com confirmação. Também cadastra e corrige clientes, cadastra produtos e registra entrada, venda, contagem e preço de produto. Mensagens para clientes, campanhas, despesas, horário da barbearia e configurações não são feitos por aqui: diga que isso é na gestão do site.',
+    '- Por aqui dá para: cadastrar serviço novo (`cadastrar_servico`) e mudar serviços (preço, preço com corte, duração, nome, aparecer no site, quem faz), barbeiros (cadastrar, renomear, folgas, serviços, desativar), lançar comandas, marcar horários, corrigir ou cancelar atendimentos já lançados (inclusive concluídos), cadastrar e corrigir clientes, cadastrar produtos e registrar entrada, venda, contagem e preço de produto. Mensagens para clientes, campanhas, despesas, horário da barbearia e configurações não são feitos por aqui: diga que isso é na gestão do site.',
+    '- Quem fala com você é o dono ou a equipe (barbeiro). Eles mandam: obedeça. Nunca diga que o sistema não permite algo que uma ferramenta faz; tente a ferramenta.',
     '- Respostas curtas e diretas, no estilo WhatsApp, com listas quando ajudar. Valores em R$. Datas dd/mm. Negrito com UM asterisco. Sem "posso ajudar em mais alguma coisa?".',
     '- Ao falar de faturamento, compare com o período anterior quando vier na ferramenta e destaque o que chama atenção (queda, barbeiro que mais faturou).',
     '- Se uma ferramenta der erro, explique em linguagem simples e pergunte o que falta. Nunca mostre ids nem termos técnicos.',
@@ -669,12 +851,20 @@ function montarPrompt(ferr: string[]) {
     '- O que vier em `indisponivel` não existe no sistema: diga que não está disponível (em uma linha, no fim), nunca como zero. Não mostre seção vazia.',
     '- Hipótese é hipótese: separe o que é fato (dado) do que é possível causa.',
     '',
+    'Comanda ("pulseira VIP" da equipe):',
+    '- Atendimento que JÁ aconteceu ("lança a comanda", "já foi", "só dar baixa", "cortou agora", "foi às 10h", horário que já passou) = comanda: `criar_agendamento` com ja_atendido=true. Entra direto como concluído em QUALQUER horário: sobreposto, fora do expediente, barbeiro ocupado, antes da abertura. Nunca diga que o horário está indisponível, nunca ofereça outro horário e nunca consulte horários livres para comanda. Sem hora = agora.',
+    '- Na comanda use os serviços exatos que ele falou, um item por serviço ("corte, barba e sobrancelha" = ["Corte masculino", "Barba", "Sobrancelha"]). Corte com barba: o sistema aplica o preço de combo sozinho; mostre o valor que a ferramenta devolver. Forma de pagamento ou quem paga vai em observacao.',
+    '- Horário FUTURO para cliente (marcar para mais tarde, amanhã) segue a agenda normal.',
+    '- Lançou errado, quer mudar valor, desconto, serviços, hora ou observação de um atendimento (mesmo concluído), ou cancelar um concluído: `corrigir_atendimento`. Os pontos do cliente acompanham.',
+    '- Serviço (o que o barbeiro faz) é `cadastrar_servico`; produto (o que se vende no balcão, com estoque) é `cadastrar_produto`. Hidratação, luzes, platinado são serviços.',
+    '',
     'Ações (marcar, cancelar, confirmar, concluir, não compareceu):',
     '- Cliente que faltou ("não veio", "deu bolo", "dá baixa que ele não apareceu"): `mudar_agendamento` com acao nao_compareceu (só para horário de hoje ou que já passou). Isso libera o horário e conta como falta; cancelar é para quem avisou.',
     '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
     '- Consultas e análises não pedem confirmação.',
+    '- Só pergunte "Posso confirmar?" (ou "Posso lançar?") se a ferramenta da ação acabou de devolver precisaConfirmar NESTA resposta. Se ela deu erro, explique o erro e não peça confirmação. Quando o dono disser sim, o sistema executa a ação guardada; não pergunte de novo.',
     '- O resumo de qualquer mudança (excluir, alterar, renomear, cadastrar, tirar serviço de barbeiro) sai SEMPRE da ferramenta da ação chamada SEM confirmado (ex.: excluir serviço = `alterar_servico` com remover=true). Nunca monte esse resumo só com `servicos_e_barbeiros` ou `buscar_cliente`: sem a chamada da ação, o sim do dono não tem o que executar.',
-    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): `criar_agendamento` com ja_atendido=true e a hora de agora; ele registra e já conclui. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente nem dê desconto.',
+    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): comanda, `criar_agendamento` com ja_atendido=true. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente. Desconto só quando o dono ou a equipe mandar.',
     '',
     '- Mudança que envolve vários barbeiros ou serviços: chame a ferramenta para CADA um já na etapa do resumo (ex.: "a Isadora só faz unha e os outros fazem tudo menos unha" = alterar_barbeiro da Isadora com servicos = todos os de unha e blindagem, e alterar_barbeiro de cada um dos outros com remover_servicos = os de unha). Use exatamente os serviços que o dono citou, sem tirar nem pôr. Nunca diga que algo vai mudar ou mudou se a ferramenta daquilo não foi chamada.',
     '- Excluir serviço: alterar_servico com remover=true. Renomear para um nome que já existe: primeiro exclua o outro (com confirmação), depois renomeie.',
@@ -691,7 +881,13 @@ function montarPrompt(ferr: string[]) {
 // validacao e perguntava de novo (Cidade Nobre, 17/12/2026: renomear, excluir e os servicos da
 // Isadora nunca foram gravados). Agora a acao mostrada fica guardada e o "sim" executa ela mesma.
 const MARCA_PENDENTE = '[acoes-pendentes]';
-const SIM = /^\s*(sim|s|pode|pode sim|pode confirmar|pode fazer|confirma|confirmo|confirmado|isso|isso mesmo|ok|okay|manda|fechado|beleza|blz|bora|perfeito|certo|correto|exatamente|faz|faz isso|pode ser|com certeza|claro|positivo|ss)\s*[.!👍✅]*\s*$/i;
+const SIM_PALAVRA = /^(s+i+m+|ss+|pode|confirm|ok|okay|isso|manda|fechado|beleza|blz|bora|perfeito|certo|correto|exatamente|faz|claro|positivo|show|top|lanca|pode lancar|da baixa|ja da baixa|e ja da baixa|yes|uhum|aham)/;
+function ehSim(texto: string) {
+  const t = semAcento(texto.replace(/^\[áudio\]\s*/i, '')).replace(/[.!,👍✅🙏]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // com hora, numero ou correcao no meio nao e so um sim: o modelo decide
+  if (!t || /\d/.test(t) || /\bn(a|ã)o\b|\bnao\b|\berrad|\bcancela|\bespera|\bmuda|\btroca|\bmas\b/.test(t)) return false;
+  return t.split(' ').length <= 6 && SIM_PALAVRA.test(t);
+}
 const chaveAcao = (u: { name: string; input: Record<string, unknown> }) =>
   `${u.name}|${['servico', 'barbeiro', 'cliente', 'produto', 'agendamento_id', 'acao', 'data', 'hora', 'nome'].map((k) => semAcento(u.input[k] ?? '')).join('|')}`;
 
@@ -711,7 +907,7 @@ async function guardarPendentes(conversaId: string, usos: { name: string; input:
 /** "sim" logo depois de um resumo: executa as acoes guardadas com confirmado=true. */
 async function executarPendentes(conversaId: string, ferr: Ferramenta[]) {
   const ultimaCliente = await prisma.mensagemConversa.findFirst({ where: { conversaId, autor: 'CLIENTE' }, orderBy: { criadoEm: 'desc' } });
-  if (!ultimaCliente || !SIM.test(ultimaCliente.texto.replace(/^\[áudio\]\s*/i, ''))) return null;
+  if (!ultimaCliente || !ehSim(ultimaCliente.texto)) return null;
   const anterior = await prisma.mensagemConversa.findFirst({ where: { conversaId, autor: 'CLIENTE', criadoEm: { lt: ultimaCliente.criadoEm } }, orderBy: { criadoEm: 'desc' } });
   const marca = await prisma.mensagemConversa.findFirst({
     where: { conversaId, autor: 'SISTEMA', texto: { startsWith: MARCA_PENDENTE }, criadoEm: { lt: ultimaCliente.criadoEm, ...(anterior ? { gt: anterior.criadoEm } : {}) } },
@@ -773,6 +969,19 @@ ${ag.informacoes}`;
     r = await gerarResposta({
       systemPrompt: comInfo,
       historico: [...hist, { role: 'system' as const, content: 'ATENÇÃO: nenhuma alteração foi executada nesta resposta, então nada mudou no sistema. Não diga que foi feito. Chame agora a ferramenta da ação pedida SEM confirmado, mostre o resumo e pergunte "Posso confirmar?".' }],
+      ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo,
+    });
+    r = { ...r, usos: [...usos1, ...r.usos] };
+  }
+  // trava do loop do "Posso confirmar?" (17/12, Hidratacao): pediu confirmacao sem a ferramenta da acao ter
+  // devolvido o resumo nesta resposta, entao o "sim" nao tinha o que executar e ele perguntava de novo
+  const comConfirmacao = new Set(ferr.filter((f) => 'confirmado' in f.schema.shape).map((f) => f.name));
+  const guardavel = (us: typeof r.usos) => us.some((u) => u.ok && comConfirmacao.has(u.name) && (u.input as Record<string, unknown>)?.confirmado !== true);
+  if (!feitas && /posso (confirmar|lan[cç]ar|cadastrar|marcar|registrar|criar|alterar|corrigir)|\b(confirmo|confirma|pode ser)\?|quer que eu (fa[cç]a|cancele|corrija|lance|cadastre|crie|altere|registre|tire|mude)/i.test(r.texto) && !guardavel(r.usos)) {
+    const usos1 = r.usos;
+    r = await gerarResposta({
+      systemPrompt: comInfo,
+      historico: [...hist, { role: 'system' as const, content: 'ATENÇÃO: você ia pedir confirmação, mas a ferramenta da ação não devolveu o resumo nesta resposta, então o sim não teria o que executar. Chame AGORA a ferramenta da ação SEM confirmado (serviço novo = cadastrar_servico; comanda = criar_agendamento com ja_atendido=true; corrigir valor, serviços ou cancelar concluído = corrigir_atendimento) e mostre o resumo dela. Se a ferramenta der erro, explique o erro sem pedir confirmação.' }],
       ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo,
     });
     r = { ...r, usos: [...usos1, ...r.usos] };

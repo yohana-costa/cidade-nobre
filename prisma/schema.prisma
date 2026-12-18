@@ -77,6 +77,8 @@ model Servico {
   categoria     Categoria            @relation(fields: [categoriaId], references: [id])
   duracaoMin    Int
   precoCentavos Int
+  // preco quando vem junto com um corte (combo): barba avulsa R$ 70, barba com corte R$ 50
+  precoComCorteCentavos Int?
   imagem        String? // chave da imagem em assets/ (ex.: svc_corte)
   visivel       Boolean              @default(true) // aparece no site para o cliente
   ativo         Boolean              @default(true) // false = removido do catalogo (historico preservado)

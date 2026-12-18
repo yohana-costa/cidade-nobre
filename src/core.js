@@ -145,7 +145,9 @@ const svcLabel = ids => { const n = svcNames(ids); return n.length <= 1 ? (n[0] 
 const apptNames = a => (a.items || []).map(i => i.name);
 const apptLabel = a => { const n = apptNames(a); return n.length <= 1 ? (n[0] || '') : n.length === 2 ? `${n[0]} + ${n[1]}` : `${n[0]} + ${n.length - 1} serviços`; };
 const sumDur = ids => ids.reduce((t, i) => t + (svc(i)?.dur || 0), 0);
-const sumPrice = ids => ids.reduce((t, i) => t + (svc(i)?.price || 0), 0);
+// combo: servico com comboPrice (ex.: Barba) sai por esse preco quando a selecao tem algum corte
+const isCut = s => !!s && /^corte/i.test(String(s.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
+const sumPrice = ids => { const L = ids.map(svc).filter(Boolean); const cut = L.some(s => isCut(s) && s.comboPrice == null); return L.reduce((t, s) => t + (cut && s.comboPrice != null ? s.comboPrice : s.price), 0); };
 const paid = a => a.price - (a.discount || 0);
 const isOpenStatus = a => a.status === 'agendado' || a.status === 'confirmado';
 function canDo(pid, ids) { const p = pro(pid); return !!p && ids.every(i => p.services.includes(i)); }

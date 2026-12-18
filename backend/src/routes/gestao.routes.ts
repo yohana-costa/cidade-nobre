@@ -14,6 +14,7 @@ router.get('/agenda', c.agendaDoDia);
 router.post('/agendamentos', c.criarAgendamento);
 router.get('/agendamentos/:id', c.detalheAgendamento);
 router.patch('/agendamentos/:id/status', c.alterarStatus);
+router.put('/agendamentos/:id/corrigir', requireGerente, c.corrigirAtendimento);
 
 router.get('/clientes', c.listaClientes);
 router.get('/clientes/busca', c.buscarClientes);
