@@ -644,6 +644,12 @@ document.addEventListener('click', async e => {
         break;
       }
       case 'ia-prompt-reset': { const C = CACHE.ia && CACHE.ia.data; const el = document.getElementById('ia-prompt'); if (C && el) { el.value = C.padroes.promptPrincipal; toast('Texto padrão de volta. Salve para valer.', 'info'); } break; }
+      case 'pv-save': {
+        e.preventDefault();
+        const done = busy(t, 'Salvando…');
+        await iaSave({ posVendaAtivo: val('pv-ativo') === '1', posVendaMinutos: Number(val('pv-min')) || 30, posVendaMensagem: val('pv-msg') }, 'Pós-venda salvo.', done);
+        break;
+      }
       case 'ia-save': {
         e.preventDefault();
         const done = busy(t, 'Salvando…');

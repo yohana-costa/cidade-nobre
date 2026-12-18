@@ -125,6 +125,9 @@ async function entrada(m: Obj, nome: string | null) {
   if (await entradaDono(telefone, para, texto, wamid)) return;
   const conversa = await conversaDe(telefone, nome);
   if (!(await gravar(conversa.id, 'CLIENTE', texto.slice(0, 2000), wamid))) return;
+  // resposta do pos-venda (nota de 1 a 5 ou comentario): grava e agradece, sem passar pela IA
+  const { capturarResposta } = await import('./pos-venda');
+  if (await capturarResposta(telefone, para, conversa.id, texto).catch((e) => { console.error('[pos-venda] resposta', e); return false; })) return;
 
   const a = await linhaAgente();
   if (!a.ativo || !numeroLiberado(a, telefone)) return; // fica gravada para a equipe ver em Conversas

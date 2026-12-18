@@ -143,6 +143,12 @@ model Agendamento {
   descontoCentavos        Int                  @default(0)
   status                  String               @default("agendado") // agendado | confirmado | concluido | cancelado
   faltou                  Boolean              @default(false) // cancelado porque o cliente nao compareceu (conta como falta)
+  // pos-venda automatico (WhatsApp X min depois de concluir): enviado | falhou | junto (mesmo cliente no dia, vai uma so)
+  posVendaStatus          String?
+  posVendaEm              DateTime?
+  posVendaNota            Int? // 1 a 5
+  posVendaComentario      String?
+  posVendaRespostaEm      DateTime?
   origem                  String               @default("site") // site | balcao | ia (atendente de IA)
   observacao              String?
   // nao_exigido | pendente | pago | expirado | cancelado (cobranca do site pelo Mercado Pago)
@@ -163,6 +169,7 @@ model Agendamento {
 
   @@index([data, profissionalId])
   @@index([clienteId])
+  @@index([posVendaEm])
   @@index([pagamentoStatus])
   @@map("agendamentos")
 }
@@ -338,6 +345,9 @@ model AgenteIA {
   numerosTeste          String[]  @default([]) // numeros liberados: a IA so responde a eles no WhatsApp
   responderTodos        Boolean   @default(false) // false = so os numeros liberados; true = todo mundo
   numerosDono         String[] @default([]) // assistente pessoal: estes numeros falam com o assistente do dono, nao com o atendente
+  posVendaAtivo         Boolean   @default(true) // mensagem de pos-venda depois do atendimento concluido
+  posVendaMinutos       Int       @default(30)
+  posVendaMensagem      String? // vazio = padrao (vale dentro da janela de 24h; fora dela vai o template da Meta)
   // WhatsApp pela Datafy (espelho da API oficial da Meta). Tokens nunca voltam para o front.
   datafyContaToken      String? // sk_acct_ (vazio = DATAFY_ACCOUNT_TOKEN do servidor)
   datafyCanalId         String?

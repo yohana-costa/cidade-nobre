@@ -1166,3 +1166,15 @@ button.vit-card:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .ia-send{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
 .ia-send .ta{flex:1 1 auto;width:auto;min-width:0;min-height:46px;max-height:140px;resize:none;font-size:15px}
 .ia-send .btn{flex:0 0 auto;width:auto;height:46px;min-width:52px;padding:0 14px}
+
+/* pos-venda */
+.pv-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.pv-card{border:1px solid var(--line,#2a2a2a);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:2px}
+.pv-card b{font-size:22px}
+.pv-card span{font-size:12px;opacity:.75}
+.pv-dist{margin-top:12px;display:flex;flex-direction:column;gap:4px}
+.pv-bar{display:grid;grid-template-columns:16px 1fr 28px;align-items:center;gap:8px;font-size:13px}
+.pv-bar i{display:block;height:8px;border-radius:4px;background:var(--gold,#c9a227);min-width:2px}
+.pv-bar em{font-style:normal;opacity:.75;text-align:right}
+.pv-st{color:var(--gold,#c9a227);font-size:12px;letter-spacing:1px}
+@media (max-width:640px){.pv-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -3,6 +3,7 @@ import { config } from './config/env';
 import { conciliar } from './services/pagamentos.service';
 import { iniciarRelatorioAutomatico } from './ia/relatorio-automatico';
 import { retomarPendentes } from './ia/whatsapp';
+import { iniciarPosVenda } from './ia/pos-venda';
 
 // Servidor da API (desenvolvimento local e VPS/Docker). Na Vercel quem atende e api/index.ts (sem listen).
 app.listen(config.port, () => {
@@ -16,6 +17,9 @@ setInterval(conciliar, 2 * 60 * 1000);
 
 // Assistente pessoal do dono: relatorio automatico das 10h (Brasilia) no WhatsApp.
 iniciarRelatorioAutomatico();
+
+// Pos-venda: "o que achou?" com nota de 1 a 5 alguns minutos depois de o atendimento ser concluido.
+iniciarPosVenda();
 
 // WhatsApp: quem mandou mensagem enquanto a API reiniciava recebe a resposta agora.
 setTimeout(() => retomarPendentes().catch((e) => console.error('[whatsapp] retomada', e)), 8 * 1000);

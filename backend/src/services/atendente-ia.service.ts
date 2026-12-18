@@ -1,4 +1,5 @@
 // Gestao do atendente de IA: configuracao, chat de teste e conversas.
+import { MENSAGEM_PADRAO, metricas } from '../ia/pos-venda';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { config } from '../config/env';
@@ -25,6 +26,7 @@ export async function obter() {
     modelo: a.modelo || '',
     numerosTeste: a.numerosTeste,
     numerosDono: a.numerosDono,
+    posVenda: { ativo: a.posVendaAtivo, minutos: a.posVendaMinutos, mensagem: a.posVendaMensagem || '', padrao: MENSAGEM_PADRAO, metricas: await metricas(30) },
     responderTodos: a.responderTodos,
     // a chave nunca volta para o front
     chaveConfigurada: !!a.openaiApiKey,
@@ -64,6 +66,9 @@ const salvarSchema = z.object({
   removerChave: z.boolean().optional(),
   numerosTeste: z.array(z.string()).max(30).optional(),
   numerosDono: z.array(z.string()).max(10).optional(),
+  posVendaAtivo: z.boolean().optional(),
+  posVendaMinutos: z.number().int().min(5, 'Pós-venda: de 5 a 240 minutos.').max(240, 'Pós-venda: de 5 a 240 minutos.').optional(),
+  posVendaMensagem: txt(700),
   responderTodos: z.boolean().optional(),
   datafyCanalId: z.string().trim().max(80).optional(),
   datafyPhoneNumberId: z.string().trim().max(40).optional().refine((v) => !v || /^\d{5,30}$/.test(v), 'Phone Number ID: só números.'),
@@ -96,6 +101,9 @@ export async function salvar(body: unknown) {
       modelo: vazio(d.modelo),
       numerosTeste: d.numerosTeste?.map((n) => telefoneLocal(n)).filter((n) => n.length >= 10),
       numerosDono: d.numerosDono?.map((n) => telefoneLocal(n)).filter((n) => n.length >= 10),
+      posVendaAtivo: d.posVendaAtivo,
+      posVendaMinutos: d.posVendaMinutos,
+      posVendaMensagem: d.posVendaMensagem === undefined ? undefined : d.posVendaMensagem && d.posVendaMensagem !== MENSAGEM_PADRAO ? d.posVendaMensagem : null,
       ...(d.removerChave ? { openaiApiKey: null } : d.openaiApiKey ? { openaiApiKey: d.openaiApiKey } : {}),
       responderTodos: d.responderTodos,
       datafyCanalId: vazio(d.datafyCanalId),

@@ -772,6 +772,7 @@ function vIaConfig(C) {
     </form>
     ${adm ? `<button class="btn btn-gold btn-sm" data-act="ia-save">Salvar</button>` : ''}
   </div></section>
+  ${vPosVenda(C, adm, dis)}
   ${vIaWhats(C, adm, dis)}
   <section class="panel"><div class="panel-h"><h2>Persona e informações</h2></div><div class="panel-b">
     <form class="form" id="ia-form-cfg" style="margin-top:0" novalidate>
@@ -789,6 +790,31 @@ function vIaConfig(C) {
     ${C.chaveConfigurada && adm ? `<button class="link" data-act="ia-key-del">Remover a chave cadastrada</button>` : ''}
     ${e ? `<div class="fld err"><div class="msg" role="alert">${ic('alert')}${esc(e)}</div></div>` : ''}
     ${adm ? `<div style="margin-top:14px"><button class="btn btn-gold" data-act="ia-save">Salvar atendente</button></div>` : ''}
+  </div></section>`;
+}
+// Pos-venda: mensagem automatica depois do atendimento concluido + metricas das notas
+function vPosVenda(C, adm, dis) {
+  const P = C.posVenda;
+  if (!P) return '';
+  const M = P.metricas;
+  const card = (n, l) => `<div class="pv-card"><b>${n}</b><span>${l}</span></div>`;
+  const stars = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+  const max = Math.max(1, ...M.distribuicao.map(d => d.total));
+  return `<section class="panel"><div class="panel-h"><h2>Pós-venda</h2><span class="note">últimos ${M.dias} dias</span></div><div class="panel-b">
+    <div class="pv-cards">${card(M.enviados, 'enviados')}${card(M.respondidos, 'responderam')}${card(M.taxaResposta + '%', 'taxa de resposta')}${card(M.notaMedia === null ? '–' : M.notaMedia.toLocaleString('pt-BR'), 'nota média (1 a 5)')}</div>
+    ${M.respondidos ? `<div class="pv-dist">${M.distribuicao.map(d => `<div class="pv-bar"><span>${d.nota}</span><i style="width:${Math.round(d.total / max * 100)}%"></i><em>${d.total}</em></div>`).join('')}</div>
+    ${M.porBarbeiro.length ? `<p class="note" style="margin:10px 0 4px"><b>Por barbeiro:</b> ${M.porBarbeiro.map(b => `${esc(b.nome)} ${b.media.toLocaleString('pt-BR')} (${b.avaliacoes})`).join(' · ')}</p>` : ''}
+    <div class="list" style="margin-top:8px">${M.recentes.map(r => `<div class="lrow" style="cursor:default"><span style="min-width:0"><span class="nm" style="display:block">${esc(r.cliente)} <span class="pv-st">${stars(r.nota)}</span></span><span class="sm">${esc(r.barbeiro)} · ${esc(r.data.slice(8, 10) + '/' + r.data.slice(5, 7))} ${esc(r.hora)}${r.comentario ? ` · “${esc(r.comentario)}”` : ''}</span></span></div>`).join('')}</div>` : `<p class="note" style="margin:6px 0 0">Ainda sem respostas. As notas aparecem aqui assim que os clientes responderem.</p>`}
+    ${M.falhas ? `<div class="callout gold" style="margin-top:10px">${ic('info')}<span>${M.falhas} mensagem(ns) não foram entregues (o modelo da Meta pode estar em aprovação).</span></div>` : ''}
+    <form class="form" id="pv-form" style="margin-top:16px" novalidate>
+      <div class="fld-row">
+        <div class="fld"><label for="pv-ativo">Enviar pós-venda</label><select id="pv-ativo" class="sel" ${dis}><option value="1" ${P.ativo ? 'selected' : ''}>Ligado</option><option value="0" ${P.ativo ? '' : 'selected'}>Desligado</option></select></div>
+        <div class="fld"><label for="pv-min">Minutos depois de concluir<em>5 a 240</em></label><input id="pv-min" type="number" min="5" max="240" value="${P.minutos}" ${dis}></div>
+      </div>
+      <div class="fld"><label for="pv-msg">Mensagem<em>{nome}, {barbeiro} e {servico} viram os dados do atendimento</em></label><textarea id="pv-msg" class="ta" rows="3" ${dis}>${esc(P.mensagem || P.padrao)}</textarea></div>
+      <p class="note" style="margin:-4px 0 12px">Vai para quem foi atendido hoje e teve o atendimento concluído na agenda, só para os números que o atendente responde. Se o cliente não falou com a barbearia nas últimas 24h, o WhatsApp só entrega o modelo aprovado pela Meta (com botões de nota de 1 a 5). Nota 3 ou menos: a IA pergunta o que não foi legal e avisa o dono.</p>
+    </form>
+    ${adm ? `<button class="btn btn-gold btn-sm" data-act="pv-save">Salvar pós-venda</button>` : ''}
   </div></section>`;
 }
 // WhatsApp pela Datafy: com o token da conta a gestao busca o resto e cadastra o webhook sozinha

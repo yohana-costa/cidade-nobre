@@ -135,7 +135,7 @@ async function servicoPorNome(v: unknown) {
 const ESQUEMA = [
   'Postgres. Nomes de coluna em camelCase entre aspas duplas. Dinheiro: as colunas *Centavos estão em centavos; converta NO SQL e devolva em reais com alias reais (ex.: round(sum("precoCentavos" - "descontoCentavos") / 100.0, 2) AS reais). Faturamento = agendamentos com status concluido. Datas de agendamento são texto AAAA-MM-DD e hora HH:MM; criadoEm é timestamp UTC (Brasília = UTC-3).',
   'clientes(id, nome, telefone, email, codigo, "walletGoogleEm", "criadoEm") -- base de clientes cadastrados',
-  'agendamentos(id, "clienteId", "profissionalId", data, hora, "duracaoMin", "precoCentavos", "descontoCentavos", status [agendado|confirmado|concluido|cancelado], faltou, origem [site|balcao|ia], "pagamentoStatus" [nao_exigido|pendente|pago|expirado|cancelado|estornado], "pagoEm", "concluidoEm", "criadoEm")',
+  'agendamentos(id, "clienteId", "profissionalId", data, hora, "duracaoMin", "precoCentavos", "descontoCentavos", status [agendado|confirmado|concluido|cancelado], faltou, origem [site|balcao|ia], "pagamentoStatus" [nao_exigido|pendente|pago|expirado|cancelado|estornado], "pagoEm", "concluidoEm", "criadoEm", "posVendaStatus" [enviado|falhou|junto|sem_whatsapp; null = ainda não], "posVendaEm", "posVendaNota" [1 a 5, nota do cliente no pós-venda], "posVendaComentario", "posVendaRespostaEm")',
   'agendamento_servicos(id, "agendamentoId", "servicoId", nome, "duracaoMin", "precoCentavos")',
   'servicos(id, nome, "categoriaId", "duracaoMin", "precoCentavos", visivel, ativo)  categorias(id, nome)',
   'profissionais(id, nome, ativo, folgas int[] 0=domingo)',
