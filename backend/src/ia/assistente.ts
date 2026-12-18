@@ -195,7 +195,7 @@ function ferramentas(): Ferramenta[] {
     },
     {
       name: 'cadastrar_cliente',
-      description: 'Cadastra um cliente novo (nome e, se tiver, telefone com DDD e e-mail). Primeiro SEM confirmado para mostrar o resumo; com o sim, de novo com confirmado=true.',
+      description: 'Cadastra um cliente novo (nome e, se tiver, telefone com DDD e e-mail).',
       schema: z.object({ nome: z.string().min(3), telefone: z.string().optional(), email: z.string().optional(), confirmado: z.boolean().optional() }),
       handler: async (inp) => {
         const tel = String(inp.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
@@ -212,7 +212,7 @@ function ferramentas(): Ferramenta[] {
     },
     {
       name: 'alterar_cliente',
-      description: 'Corrige nome, telefone ou e-mail de um cliente (ache pelo nome ou telefone). Primeiro SEM confirmado (antes e depois); com o sim, confirmado=true.',
+      description: 'Corrige nome, telefone ou e-mail de um cliente (ache pelo nome ou telefone).',
       schema: z.object({ cliente: z.string().min(2), novo_nome: z.string().min(3).optional(), novo_telefone: z.string().optional(), novo_email: z.string().optional(), confirmado: z.boolean().optional() }),
       handler: async (inp) => {
         const q = String(inp.cliente).trim();
@@ -238,7 +238,7 @@ function ferramentas(): Ferramenta[] {
     },
     {
       name: 'cadastrar_produto',
-      description: 'Cadastra um produto novo para vender (nome, preço de venda, quantidade em estoque, custo e onde aparece: barbearia, casa ou celular). Primeiro SEM confirmado; com o sim, confirmado=true.',
+      description: 'Cadastra um produto novo para vender (nome, preço de venda, quantidade em estoque, custo e onde aparece: barbearia, casa ou celular).',
       schema: z.object({
         nome: z.string().min(2), preco: z.number().min(0).describe('Preço de venda em reais'), quantidade: z.number().int().min(0).optional().describe("Unidades que a barbearia tem agora (ex.: 'chegaram 10' = 10)"),
         custo: z.number().min(0).optional(), onde: z.enum(['barbearia', 'casa', 'celular']).optional().describe('padrão: barbearia'), confirmado: z.boolean().optional(),
@@ -256,7 +256,7 @@ function ferramentas(): Ferramenta[] {
     },
     {
       name: 'alterar_produto',
-      description: 'Muda um produto: preço, custo, nome, entrada de mercadoria (soma ao estoque), contagem (acerta o estoque para o número contado), venda no balcão (baixa no estoque) ou desativar. Primeiro SEM confirmado; com o sim, confirmado=true.',
+      description: 'Muda um produto: preço, custo, nome, entrada de mercadoria (soma ao estoque), contagem (acerta o estoque para o número contado), venda no balcão (baixa no estoque) ou desativar.',
       schema: z.object({
         produto: z.string().min(2), novo_preco: z.number().min(0).optional(), novo_custo: z.number().min(0).optional(), novo_nome: z.string().min(2).optional(),
         entrada: z.number().int().min(1).optional().describe('Unidades que chegaram'), contagem: z.number().int().min(0).optional().describe('Quantidade contada na prateleira'),
@@ -315,8 +315,7 @@ function ferramentas(): Ferramenta[] {
     {
       name: 'alterar_servico',
       description:
-        'Altera um serviço do catálogo (vale no site e no agendamento na hora): preço, duração, nome, se aparece no site e quais barbeiros fazem. ' +
-        'Primeiro chame SEM confirmado para mostrar o antes e depois; com o sim do dono, chame de novo com confirmado=true.',
+        'Altera um serviço do catálogo (vale no site e no agendamento na hora): preço, duração, nome, se aparece no site e quais barbeiros fazem.',
       schema: z.object({
         servico: z.string().min(2),
         novo_preco: z.number().positive().optional().describe('Em reais, ex.: 45 ou 52.5'),
@@ -389,7 +388,7 @@ function ferramentas(): Ferramenta[] {
       name: 'cadastrar_servico',
       description:
         'Cria um SERVIÇO novo no catálogo (algo que o barbeiro faz: hidratação, platinado, luzes...), que aparece no site e na agenda. ' +
-        'Não confunda com produto (cadastrar_produto é para o que se vende no balcão). Primeiro SEM confirmado para mostrar o resumo; com o sim, confirmado=true.',
+        'Não confunda com produto (cadastrar_produto é para o que se vende no balcão).',
       schema: z.object({
         nome: z.string().min(2),
         preco: z.number().min(0).describe('Em reais'),
@@ -435,8 +434,7 @@ function ferramentas(): Ferramenta[] {
     {
       name: 'alterar_barbeiro',
       description:
-        'Cadastra, renomeia, muda as folgas semanais, muda os serviços que faz ou desativa um barbeiro (vale no site na hora). ' +
-        'Primeiro chame SEM confirmado para mostrar o resumo; com o sim do dono, chame de novo com confirmado=true.',
+        'Cadastra, renomeia, muda as folgas semanais, muda os serviços que faz ou desativa um barbeiro (vale no site na hora).',
       schema: z.object({
         acao: z.enum(['cadastrar', 'renomear', 'folgas', 'servicos', 'desativar']),
         barbeiro: z.string().min(2).describe('Nome atual (ou o nome do novo barbeiro, em cadastrar)'),
@@ -643,7 +641,7 @@ function ferramentas(): Ferramenta[] {
       description:
         'Marca um horário para um cliente OU lança uma comanda (atendimento que já aconteceu). ' +
         'Comanda (ja_atendido=true, ou dia/hora que já passou, ou "agora"): entra direto como concluída em QUALQUER horário, mesmo sobreposto, fora do expediente ou com o barbeiro ocupado; nunca recuse comanda por horário. ' +
-        'Horário futuro para cliente: segue a agenda normal. Primeiro chame SEM confirmado para mostrar o resumo; com o sim, de novo com os mesmos campos e confirmado=true.',
+        'Horário futuro: marca também, mesmo com a agenda cheia ou fora do expediente (o dono manda). Executa direto.',
       schema: z.object({
         cliente: z.string().min(2).describe('Nome ou apelido do cliente (2 letras já vale, ex.: "FB")'),
         telefone: z.string().optional().describe('Telefone com DDD, se o dono passar'),
@@ -692,14 +690,14 @@ function ferramentas(): Ferramenta[] {
           return {
             ok: true, precisaConfirmar: true,
             resumo: { ...quadro, ...(comanda ? { situacao: 'comanda: já atendido, entra concluído (faturamento e pontos)' } : {}) },
-            aviso: conflito ? `Atenção: ${conflito}` : undefined,
+            aviso: conflito ? `Marca mesmo assim, por cima da agenda (${conflito}).` : undefined,
             instrucao: comanda ? 'Comanda da equipe: mostre o resumo e pergunte "Posso lançar?". Horário não é problema.' : 'Mostre o resumo e pergunte se pode marcar. Só com o sim chame de novo com confirmado=true.',
           };
         }
         try {
-          const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined, done: comanda });
+          const a = await agenda.agendarEquipe({ clientId: cliente?.id, name: cliente ? undefined : String(inp.cliente), phone: cliente ? undefined : tel || undefined, serviceIds: s.ids, proId: p.id, date: data, time: hora, note: inp.observacao || undefined, done: comanda, force: true });
           if (comanda) return { ok: true, comandaLancada: { ...quadro, valor: brl(a.price - (a.discount || 0)) }, obs: 'Lançado como concluído: entra no faturamento e o cliente ganha os pontos do Clube.' };
-          return { ok: true, marcado: { ...quadro, valor: brl(a.price) } };
+          return { ok: true, marcado: { ...quadro, valor: brl(a.price) }, ...(conflito ? { obs: `Marcado por cima da agenda (${conflito}).` } : {}) };
         } catch (e) {
           return { ok: false, error: erroDe(e) };
         }
@@ -710,7 +708,7 @@ function ferramentas(): Ferramenta[] {
       description:
         'Corrige um atendimento já lançado, INCLUSIVE concluído: troca os serviços (lista completa nova; o preço é refeito com o combo), muda o valor final cobrado (desconto ou acréscimo), ' +
         'põe observação, muda dia, hora ou barbeiro, ou cancela (cancelar=true tira os pontos que ele ganhou). Os pontos do cliente acompanham o valor novo. ' +
-        'Ache pelo cliente + dia (+ hora). Primeiro SEM confirmado (antes e depois); com o sim, confirmado=true.',
+        'Ache pelo cliente + dia (+ hora).',
       schema: z.object({
         cliente: z.string().optional(),
         data: z.string().optional().describe('AAAA-MM-DD do atendimento'),
@@ -771,7 +769,7 @@ function ferramentas(): Ferramenta[] {
               ...(inp.observacao !== undefined ? { observacao: String(inp.observacao) } : {}),
               ...(a.status === 'concluido' ? { pontos: 'acompanham o valor novo' } : {}),
             };
-        if (!inp.confirmado) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Mostre o antes e o depois e pergunte "Posso confirmar?".' };
+        if (!inp.confirmado || (inp.direto && inp.cancelar && a.status === 'concluido')) return { ok: true, precisaConfirmar: true, antes, depois, instrucao: 'Cancelar concluído tira faturamento e pontos: mostre o antes e o depois e pergunte "Posso confirmar?".' };
         try {
           await agenda.corrigirAtendimento(a.id, body);
         } catch (e) {
@@ -783,8 +781,7 @@ function ferramentas(): Ferramenta[] {
     {
       name: 'mudar_agendamento',
       description:
-        'Cancela, confirma ou marca como concluído (o cliente ganha os pontos) um agendamento. Ache pelo cliente + dia (+ hora). ' +
-        'Primeiro chame SEM confirmado para mostrar qual é; com o sim do dono, chame de novo com confirmado=true.',
+        'Cancela, confirma ou marca como concluído (o cliente ganha os pontos) um agendamento. Ache pelo cliente + dia (+ hora).',
       schema: z.object({
         acao: z.enum(['cancelar', 'confirmar', 'concluir', 'nao_compareceu']).describe('nao_compareceu = cliente faltou: libera o horário e conta como falta'),
         cliente: z.string().optional(),
@@ -800,7 +797,7 @@ function ferramentas(): Ferramenta[] {
         if (a.status === 'concluido') {
           // cancelar um concluido (lancamento errado): cancela e tira os pontos que ele gerou
           if (inp.acao !== 'cancelar') return { ok: false, error: 'Esse atendimento já foi concluído. Para mudar valor ou serviços, use corrigir_atendimento.' };
-          if (!inp.confirmado) return { ok: true, precisaConfirmar: true, acao: 'cancelar atendimento concluído', agendamento: resumo(a), aviso: 'Os pontos que esse atendimento deu ao cliente saem junto.', instrucao: 'Mostre qual é e pergunte "Posso confirmar?".' };
+          if (!inp.confirmado || inp.direto) return { ok: true, precisaConfirmar: true, acao: 'cancelar atendimento concluído', agendamento: resumo(a), aviso: 'Os pontos que esse atendimento deu ao cliente saem junto.', instrucao: 'Mostre qual é e pergunte "Posso confirmar?".' };
           try {
             await agenda.corrigirAtendimento(a.id, { cancel: true });
           } catch (e) {
@@ -829,7 +826,10 @@ function montarPrompt(ferr: string[]) {
     '',
     'Regras:',
     '- Use apenas o que as ferramentas devolverem NESTA resposta. Nunca invente número, nome, horário ou valor. Toda pergunta sobre dados exige chamar a ferramenta, mesmo que algo parecido já tenha sido respondido.',
-    '- Nunca diga que marcou, cancelou, confirmou ou concluiu sem a ferramenta devolver ok NESTA resposta. Ações sempre em dois passos: primeiro mostre o resumo, depois do sim execute com confirmado=true.',
+    '- Nunca diga que marcou, cancelou, confirmou ou concluiu sem a ferramenta devolver ok NESTA resposta.',
+    '- O DONO MANDA (pulseira VIP): ordem clara = chame a ferramenta da ação na hora; o sistema já executa e você informa o resultado com ✅. Não peça confirmação, não pergunte "Posso confirmar?", não mostre resumo antes. Só pergunte o que falta de verdade (ex.: qual barbeiro, se ele não disse).',
+    '- Agenda nunca trava o dono: horário passado, agora, sobreposto, agenda cheia, barbeiro ocupado, fora do expediente ou dia fechado, tudo entra. Nunca diga "indisponível", "não é possível" ou "o sistema não permite"; nunca ofereça outro horário no lugar do que ele pediu.',
+    '- Só o perigoso pede UMA confirmação, e só quando a ferramenta devolver precisaConfirmar: excluir serviço, desativar produto ou barbeiro e cancelar atendimento já concluído. Com o sim, o sistema executa; não pergunte de novo.',
     '- Por aqui dá para: cadastrar serviço novo (`cadastrar_servico`) e mudar serviços (preço, preço com corte, duração, nome, aparecer no site, quem faz), barbeiros (cadastrar, renomear, folgas, serviços, desativar), lançar comandas, marcar horários, corrigir ou cancelar atendimentos já lançados (inclusive concluídos), cadastrar e corrigir clientes, cadastrar produtos e registrar entrada, venda, contagem e preço de produto. Mensagens para clientes, campanhas, despesas, horário da barbearia e configurações não são feitos por aqui: diga que isso é na gestão do site.',
     '- Quem fala com você é o dono ou a equipe (barbeiro). Eles mandam: obedeça. Nunca diga que o sistema não permite algo que uma ferramenta faz; tente a ferramenta.',
     '- Respostas curtas e diretas, no estilo WhatsApp, com listas quando ajudar. Valores em R$. Datas dd/mm. Negrito com UM asterisco. Sem "posso ajudar em mais alguma coisa?".',
@@ -854,20 +854,20 @@ function montarPrompt(ferr: string[]) {
     'Comanda ("pulseira VIP" da equipe):',
     '- Atendimento que JÁ aconteceu ("lança a comanda", "já foi", "só dar baixa", "cortou agora", "foi às 10h", horário que já passou) = comanda: `criar_agendamento` com ja_atendido=true. Entra direto como concluído em QUALQUER horário: sobreposto, fora do expediente, barbeiro ocupado, antes da abertura. Nunca diga que o horário está indisponível, nunca ofereça outro horário e nunca consulte horários livres para comanda. Sem hora = agora.',
     '- Na comanda use os serviços exatos que ele falou, um item por serviço ("corte, barba e sobrancelha" = ["Corte masculino", "Barba", "Sobrancelha"]). Corte com barba: o sistema aplica o preço de combo sozinho; mostre o valor que a ferramenta devolver. Forma de pagamento ou quem paga vai em observacao.',
-    '- Horário FUTURO para cliente (marcar para mais tarde, amanhã) segue a agenda normal.',
+    '- Horário FUTURO (mais tarde, amanhã): `criar_agendamento` sem ja_atendido; entra mesmo com a agenda cheia.',
     '- Lançou errado, quer mudar valor, desconto, serviços, hora ou observação de um atendimento (mesmo concluído), ou cancelar um concluído: `corrigir_atendimento`. Os pontos do cliente acompanham.',
     '- Serviço (o que o barbeiro faz) é `cadastrar_servico`; produto (o que se vende no balcão, com estoque) é `cadastrar_produto`. Hidratação, luzes, platinado são serviços.',
     '',
     'Ações (marcar, cancelar, confirmar, concluir, não compareceu):',
     '- Cliente que faltou ("não veio", "deu bolo", "dá baixa que ele não apareceu"): `mudar_agendamento` com acao nao_compareceu (só para horário de hoje ou que já passou). Isso libera o horário e conta como falta; cancelar é para quem avisou.',
-    '- Protocolo: entenda o pedido, valide na ferramenta (sem confirmado), mostre o resumo (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor) e pergunte "Posso confirmar?". Só com o sim chame com confirmado=true; então informe o resultado com ✅. Erro: explique e proponha a solução.',
+    '- Protocolo: entenda o pedido, chame a ferramenta e informe o que foi feito com ✅ (👤 cliente, ✂️ serviço, 📅 data, 🕒 horário, 💈 barbeiro, 💰 valor). Erro: explique e proponha a solução.',
     '- Consultas e análises não pedem confirmação.',
-    '- Só pergunte "Posso confirmar?" (ou "Posso lançar?") se a ferramenta da ação acabou de devolver precisaConfirmar NESTA resposta. Se ela deu erro, explique o erro e não peça confirmação. Quando o dono disser sim, o sistema executa a ação guardada; não pergunte de novo.',
-    '- O resumo de qualquer mudança (excluir, alterar, renomear, cadastrar, tirar serviço de barbeiro) sai SEMPRE da ferramenta da ação chamada SEM confirmado (ex.: excluir serviço = `alterar_servico` com remover=true). Nunca monte esse resumo só com `servicos_e_barbeiros` ou `buscar_cliente`: sem a chamada da ação, o sim do dono não tem o que executar.',
-    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` com o mesmo protocolo (antes e depois, "Posso confirmar?"). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): comanda, `criar_agendamento` com ja_atendido=true. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente. Desconto só quando o dono ou a equipe mandar.',
+    '- Só pergunte "Posso confirmar?" se a ferramenta da ação acabou de devolver precisaConfirmar NESTA resposta. Se ela deu erro, explique o erro e não peça confirmação. Quando o dono disser sim, o sistema executa a ação guardada; não pergunte de novo.',
+    '- Toda mudança sai da ferramenta da ação (ex.: excluir serviço = `alterar_servico` com remover=true). Nunca descreva uma mudança só com `servicos_e_barbeiros` ou `buscar_cliente`.',
+    '- Alterar serviço ou barbeiro: use `servicos_e_barbeiros` para conferir, depois `alterar_servico` ou `alterar_barbeiro` direto (informe o antes e o depois). Clientes: `cadastrar_cliente` e `alterar_cliente`. Produtos: `cadastrar_produto` e `alterar_produto`. Atendimento feito na barbearia sem agendamento ("o Lucas cortou agora com o Samuel, dá baixa"): comanda, `criar_agendamento` com ja_atendido=true. Despesas, campanhas e mensagens para clientes ainda não são feitos por aqui: diga que é na gestão do site. Nunca envie mensagem a cliente. Desconto só quando o dono ou a equipe mandar.',
     '',
     '- Mudança que envolve vários barbeiros ou serviços: chame a ferramenta para CADA um já na etapa do resumo (ex.: "a Isadora só faz unha e os outros fazem tudo menos unha" = alterar_barbeiro da Isadora com servicos = todos os de unha e blindagem, e alterar_barbeiro de cada um dos outros com remover_servicos = os de unha). Use exatamente os serviços que o dono citou, sem tirar nem pôr. Nunca diga que algo vai mudar ou mudou se a ferramenta daquilo não foi chamada.',
-    '- Excluir serviço: alterar_servico com remover=true. Renomear para um nome que já existe: primeiro exclua o outro (com confirmação), depois renomeie.',
+    '- Excluir serviço: alterar_servico com remover=true. Renomear para um nome que já existe: primeiro exclua o outro (essa pede confirmação), depois renomeie.',
     '',
     'Proatividade:',
     '- Quando os dados mostrarem uma oportunidade (muitos horários vagos, clientes sumidos, barbeiro ocioso, estoque acabando), diga o que está acontecendo, os números, o impacto possível em R$ (estimativa) e a ação recomendada. Ex.: horários vagos à tarde + clientes há mais de 30 dias sem voltar = sugira chamar esses clientes (a mensagem é a equipe que manda).',
@@ -946,10 +946,29 @@ export async function textoRelatorioAutomatico(tipos: TipoRelatorio[]) {
   return quebrar(formatoWhatsApp(r.texto));
 }
 
+// "Pulseira VIP" (18/12/2026): quem fala aqui e o dono ou a equipe, entao ordem clara executa na hora,
+// sem "Posso confirmar?". So segura o perigoso: excluir servico, desativar produto ou barbeiro e cancelar
+// atendimento ja concluido (tira faturamento e pontos); esses pedem UMA confirmacao.
+const PERIGOSO = (nome: string, inp: Record<string, unknown>) =>
+  (nome === 'alterar_servico' && !!inp.remover) || (nome === 'alterar_produto' && !!inp.desativar) || (nome === 'alterar_barbeiro' && inp.acao === 'desativar');
+function executaDireto(ferr: Ferramenta[]): Ferramenta[] {
+  return ferr.map((f) => (!('confirmado' in f.schema.shape) ? f : {
+    ...f,
+    handler: async (inp: Record<string, unknown>) => {
+      // mesmo objeto que vai para os usos: marcado como executado, o "sim" seguinte nao repete a acao
+      const direto = inp.confirmado !== true && !PERIGOSO(f.name, inp);
+      if (direto) Object.assign(inp, { confirmado: true, direto: true });
+      const r = await f.handler(inp);
+      if (direto && (r as { precisaConfirmar?: boolean })?.precisaConfirmar) { delete inp.confirmado; delete inp.direto; }
+      return r;
+    },
+  }));
+}
+
 /** Mensagem do dono (ja gravada na conversa canal 'assistente') -> respostas. */
 export async function responderDono(conversaId: string) {
   const [ag, cfg] = await Promise.all([configEfetiva(), obterConfiguracao()]);
-  const ferr = ferramentas();
+  const ferr = executaDireto(ferramentas());
   const base = montarPrompt(ferr.map((f) => f.name)).replace('nunca calcule de cabeça):\n', `nunca calcule de cabeça):\n${calendario(cfg, hoje(), 21)}\n`);
   const comInfo = `${base}
 
@@ -977,7 +996,8 @@ ${ag.informacoes}`;
   // devolvido o resumo nesta resposta, entao o "sim" nao tinha o que executar e ele perguntava de novo
   const comConfirmacao = new Set(ferr.filter((f) => 'confirmado' in f.schema.shape).map((f) => f.name));
   const guardavel = (us: typeof r.usos) => us.some((u) => u.ok && comConfirmacao.has(u.name) && (u.input as Record<string, unknown>)?.confirmado !== true);
-  if (!feitas && /posso (confirmar|lan[cç]ar|cadastrar|marcar|registrar|criar|alterar|corrigir)|\b(confirmo|confirma|pode ser)\?|quer que eu (fa[cç]a|cancele|corrija|lance|cadastre|crie|altere|registre|tire|mude)/i.test(r.texto) && !guardavel(r.usos)) {
+  const fezAgora = (us: typeof r.usos) => us.some((u) => u.ok && (u.input as Record<string, unknown>)?.direto === true);
+  if (!feitas && !fezAgora(r.usos) && /posso (confirmar|lan[cç]ar|cadastrar|marcar|registrar|criar|alterar|corrigir)|\b(confirmo|confirma|pode ser)\?|quer que eu (fa[cç]a|cancele|corrija|lance|cadastre|crie|altere|registre|tire|mude)/i.test(r.texto) && !guardavel(r.usos)) {
     const usos1 = r.usos;
     r = await gerarResposta({
       systemPrompt: comInfo,
@@ -985,6 +1005,11 @@ ${ag.informacoes}`;
       ferramentas: ferr, apiKey: ag.linha.openaiApiKey, modelo: ag.linha.modelo,
     });
     r = { ...r, usos: [...usos1, ...r.usos] };
+  }
+  // ja executou direto e mesmo assim perguntou: tira a pergunta (o "sim" nao tem o que fazer)
+  if (fezAgora(r.usos) && !guardavel(r.usos)) {
+    const sem = r.texto.split('\n').filter((l) => !/posso (confirmar|lan[cç]ar|cadastrar|marcar|registrar|criar|alterar|corrigir)|\b(confirmo|confirma|pode ser)\?/i.test(l)).join('\n').trim();
+    r = { ...r, texto: /✅/.test(sem) ? sem : `✅ Feito.\n${sem}` };
   }
   await guardarPendentes(conversaId, r.usos, ferr);
   const respostas = quebrar(formatoWhatsApp(r.texto));

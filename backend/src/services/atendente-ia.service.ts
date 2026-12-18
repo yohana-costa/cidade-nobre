@@ -6,6 +6,7 @@ import { config } from '../config/env';
 import { falha } from '../lib/erros';
 import { carimbo } from '../lib/datas';
 import { configEfetiva, ENDERECO_PADRAO, linhaAgente, receberMensagem, telefoneLocal } from '../ia/atendente';
+import { responderDono } from '../ia/assistente';
 import { PADROES, PROMPT_MASTER } from '../ia/padroes';
 import * as datafy from '../ia/datafy';
 import { urlWebhook } from '../ia/whatsapp';
@@ -165,19 +166,29 @@ export async function conectarWhatsapp() {
 }
 
 /* ============ chat de teste ============ */
-const testeSchema = z.object({ telefone: z.string().min(10), texto: z.string().trim().min(1).max(2000) });
+// dono=true: fala com o assistente de gestao (o mesmo do WhatsApp do dono), sem WhatsApp e sem
+// mandar nada para ninguem; conversa separada no canal 'assistente-teste'
+const CANAL_DONO_TESTE = 'assistente-teste';
+const testeSchema = z.object({ telefone: z.string().min(10), texto: z.string().trim().min(1).max(2000), dono: z.boolean().optional() });
 export async function testar(body: unknown) {
   const d = testeSchema.parse(body);
+  if (d.dono) {
+    const telefone = telefoneLocal(d.telefone);
+    const c = await prisma.conversa.upsert({ where: { telefone_canal: { telefone, canal: CANAL_DONO_TESTE } }, create: { telefone, canal: CANAL_DONO_TESTE }, update: {} });
+    await prisma.mensagemConversa.create({ data: { conversaId: c.id, autor: 'CLIENTE', texto: d.texto } });
+    const r = await responderDono(c.id);
+    return { respostas: r.respostas, escalonada: false, pausada: false, ferramentas: r.usos.map((u) => ({ nome: u.name, ok: u.ok })), conversa: await verConversa(c.id) };
+  }
   const r = await receberMensagem({ telefone: d.telefone, texto: d.texto, canal: 'teste' });
   return { respostas: r.respostas, escalonada: r.escalonada, pausada: r.pausada, ferramentas: r.usos.map((u) => ({ nome: u.name, ok: u.ok })), conversa: await verConversa(r.conversaId) };
 }
-export async function conversaTeste(telefone: string) {
-  const c = await prisma.conversa.findUnique({ where: { telefone_canal: { telefone: telefoneLocal(telefone), canal: 'teste' } }, select: { id: true } });
+export async function conversaTeste(telefone: string, dono = false) {
+  const c = await prisma.conversa.findUnique({ where: { telefone_canal: { telefone: telefoneLocal(telefone), canal: dono ? CANAL_DONO_TESTE : 'teste' } }, select: { id: true } });
   return c ? verConversa(c.id) : null;
 }
-export async function recomecarTeste(telefone: string) {
+export async function recomecarTeste(telefone: string, dono = false) {
   const t = telefoneLocal(telefone);
-  await prisma.conversa.deleteMany({ where: { telefone: t, canal: 'teste' } });
+  await prisma.conversa.deleteMany({ where: { telefone: t, canal: dono ? CANAL_DONO_TESTE : 'teste' } });
   return { ok: true };
 }
 

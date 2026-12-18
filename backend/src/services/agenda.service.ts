@@ -357,6 +357,8 @@ export const agendamentoEquipeSchema = z.object({
   note: z.string().trim().max(300).optional(),
   // comanda: atendimento ja feito, entra em qualquer horario e ja sai concluido
   done: z.boolean().optional(),
+  // dono/equipe pelo assistente: marca por cima da agenda (cheia, fora do expediente)
+  force: z.boolean().optional(),
 });
 
 export async function agendarEquipe(body: unknown) {
@@ -364,7 +366,7 @@ export async function agendarEquipe(body: unknown) {
   if (d.proId === 'any') throw falha(400, 'Escolha o profissional.');
   if (d.done && d.date > hoje()) throw falha(400, 'Atendimento já feito precisa ser de hoje ou de um dia que passou.');
   const a = await prisma.$transaction(async (tx) => {
-    const v = await validarReserva(tx, { serviceIds: d.serviceIds, proId: d.proId, date: d.date, time: d.time, equipe: true, livre: !!d.done });
+    const v = await validarReserva(tx, { serviceIds: d.serviceIds, proId: d.proId, date: d.date, time: d.time, equipe: true, livre: !!d.done || !!d.force });
     let clienteId = d.clientId || null;
     if (clienteId) {
       const c = await tx.cliente.findUnique({ where: { id: clienteId } });
